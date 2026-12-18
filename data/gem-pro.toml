@@ -1,4 +1,40 @@
-# Proto-Germanic prosody rule file skeleton (populated in SF-457).
+# Proto-Germanic prosody rules (Epic 13 / SF-455).
 
 format_version = 1
 language = "gem-pro"
+
+vowels = ["a", "e", "i", "o", "u"]
+diphthongs = ["ai", "au", "eu", "iu"]
+self_alliterating_clusters = ["sp", "st", "sk"]
+verb_prefixes = ["anda", "and", "ana", "fra", "ga", "bi", "uz", "at"]
+other_prefixes = ["ga"]
+min_remainder_len = 3
+norse_lost_initial = ["j"]
+
+[normalise]
+"ƀ" = "b"
+"đ" = "d"
+"ǥ" = "g"
+"ƕ" = "hw"
+"₂" = ""
+
+[length_strip]
+"ā" = "a"
+"ē" = "e"
+"ī" = "i"
+"ō" = "o"
+"ū" = "u"
+"ê" = "e"
+"ô" = "o"
+"ǭ" = "ǫ"
+"ą̄" = "ą"
+"į̄" = "į"
+"ų̄" = "ų"
+"ǫ̂" = "ǫ"
+
+[cluster_staves]
+"hw" = "h"
+"hl" = "h"
+"hr" = "h"
+"hn" = "h"
+"kw" = "k"

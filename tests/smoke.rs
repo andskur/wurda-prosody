@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 use wurda_prosody::{
@@ -38,26 +40,45 @@ fn default_lang(code: &str, format_version: u16) -> LanguageRulesFile {
     LanguageRulesFile {
         format_version,
         language: code.to_owned(),
+        vowels: vec!["a", "e", "i", "o", "u"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        diphthongs: vec!["ai", "au", "eu", "iu"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        length_strip: BTreeMap::from([("ā".to_owned(), "a".to_owned())]),
+        normalise: BTreeMap::from([("ƕ".to_owned(), "hw".to_owned())]),
+        self_alliterating_clusters: vec!["sp", "st", "sk"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        cluster_staves: BTreeMap::from([("hw".to_owned(), "h".to_owned())]),
+        verb_prefixes: vec!["ga".to_owned()],
+        other_prefixes: vec!["ga".to_owned()],
+        min_remainder_len: 3,
+        norse_lost_initial: vec!["j".to_owned()],
     }
 }
 
 #[test]
 fn builtin_loads_and_lists_gem_pro() {
     let prosody = Prosody::builtin();
-    assert_eq!(prosody.rule_pack_version(), "2026.12.1");
+    assert_eq!(prosody.rule_pack_version(), "2026.12.2");
     assert_eq!(prosody.languages(), vec!["gem-pro"]);
 }
 
 #[test]
 fn from_rule_pack_round_trips_builtin_bytes() {
     let prosody = Prosody::from_rule_pack(BUILTIN_RULE_PACK).expect("valid builtin pack");
-    assert_eq!(prosody.rule_pack_version(), "2026.12.1");
+    assert_eq!(prosody.rule_pack_version(), "2026.12.2");
     assert_eq!(prosody.languages(), vec!["gem-pro"]);
 
     let decoded = decode_rule_pack(BUILTIN_RULE_PACK).expect("decode builtin pack");
     assert_eq!(decoded.format_major, RULE_PACK_FORMAT_MAJOR);
     assert_eq!(decoded.format_minor, RULE_PACK_FORMAT_MINOR);
-    assert_eq!(decoded.content_version, "2026.12.1");
+    assert_eq!(decoded.content_version, "2026.12.2");
     assert_eq!(decoded.payload.languages.len(), 1);
     assert_eq!(decoded.payload.languages[0].language, "gem-pro");
 }
@@ -126,7 +147,7 @@ fn decode_rule_pack_rejects_header_and_size_errors() {
         RULE_PACK_MAGIC,
         RULE_PACK_FORMAT_MAJOR + 1,
         RULE_PACK_FORMAT_MINOR,
-        b"2026.12.1",
+        b"2026.12.2",
         &payload,
         None,
     );
@@ -208,7 +229,7 @@ fn decode_rule_pack_rejects_header_and_size_errors() {
         RULE_PACK_MAGIC,
         RULE_PACK_FORMAT_MAJOR,
         RULE_PACK_FORMAT_MINOR,
-        b"2026.12.1",
+        b"2026.12.2",
         &payload,
         Some(oversized_len),
     );
@@ -222,7 +243,7 @@ fn decode_rule_pack_rejects_header_and_size_errors() {
         RULE_PACK_MAGIC,
         RULE_PACK_FORMAT_MAJOR,
         RULE_PACK_FORMAT_MINOR,
-        b"2026.12.1",
+        b"2026.12.2",
         &padded_payload,
         None,
     );
@@ -232,6 +253,18 @@ fn decode_rule_pack_rejects_header_and_size_errors() {
 
 #[test]
 fn decode_rule_pack_rejects_payload_validation_errors() {
+    let mut empty_vowels = default_lang("gem-pro", DATA_FORMAT_VERSION);
+    empty_vowels.vowels.clear();
+
+    let mut bad_diphthong = default_lang("gem-pro", DATA_FORMAT_VERSION);
+    bad_diphthong.diphthongs = vec!["ax".to_owned()];
+
+    let mut zero_min_len = default_lang("gem-pro", DATA_FORMAT_VERSION);
+    zero_min_len.min_remainder_len = 0;
+
+    let mut dup_prefix = default_lang("gem-pro", DATA_FORMAT_VERSION);
+    dup_prefix.verb_prefixes = vec!["ga".to_owned(), "ga".to_owned()];
+
     let cases = [
         ("empty languages", vec![], "languages"),
         (
@@ -277,6 +310,14 @@ fn decode_rule_pack_rejects_payload_validation_errors() {
             vec![default_lang("gem-pro-", DATA_FORMAT_VERSION)],
             "language",
         ),
+        ("empty vowels", vec![empty_vowels], "vowels"),
+        ("bad diphthong", vec![bad_diphthong], "diphthongs"),
+        (
+            "zero min_remainder_len",
+            vec![zero_min_len],
+            "min_remainder_len",
+        ),
+        ("duplicate verb prefix", vec![dup_prefix], "verb_prefixes"),
     ];
 
     for (label, langs, expected_substr) in cases {
@@ -285,7 +326,7 @@ fn decode_rule_pack_rejects_payload_validation_errors() {
             RULE_PACK_MAGIC,
             RULE_PACK_FORMAT_MAJOR,
             RULE_PACK_FORMAT_MINOR,
-            b"2026.12.1",
+            b"2026.12.2",
             &payload,
             None,
         );
@@ -307,6 +348,19 @@ mod authoring_tests {
         AuthoringErrorKind, compile_rule_pack_from_dir, parse_language, parse_pack,
     };
 
+    const VALID_LANG_BODY: &str = "\
+vowels = [\"a\", \"e\", \"i\", \"o\", \"u\"]
+diphthongs = [\"ai\"]
+self_alliterating_clusters = [\"st\"]
+verb_prefixes = [\"ga\"]
+other_prefixes = [\"ga\"]
+min_remainder_len = 3
+norse_lost_initial = [\"j\"]
+[normalise]
+[length_strip]
+[cluster_staves]
+";
+
     fn unique_temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -324,10 +378,10 @@ mod authoring_tests {
     fn parse_pack_rejects_schema_and_unknown_fields() {
         let ok = parse_pack(
             "pack.toml",
-            "format_version = 1\ncontent_version = \"2026.12.1\"\n",
+            "format_version = 1\ncontent_version = \"2026.12.2\"\n",
         )
         .expect("valid pack.toml");
-        assert_eq!(ok.content_version, "2026.12.1");
+        assert_eq!(ok.content_version, "2026.12.2");
 
         let bad_ver = parse_pack(
             "pack.toml",
@@ -338,7 +392,7 @@ mod authoring_tests {
 
         let unknown = parse_pack(
             "pack.toml",
-            "format_version = 1\ncontent_version = \"2026.12.1\"\nextra = true\n",
+            "format_version = 1\ncontent_version = \"2026.12.2\"\nextra = true\n",
         )
         .expect_err("unknown field must fail schema");
         assert_eq!(unknown.kind, AuthoringErrorKind::SchemaValidation);
@@ -352,21 +406,21 @@ mod authoring_tests {
     fn parse_language_rejects_malformed_codes_and_unknown_fields() {
         let ok = parse_language(
             "gem-pro.toml",
-            "format_version = 1\nlanguage = \"gem-pro\"\n",
+            &format!("format_version = 1\nlanguage = \"gem-pro\"\n{VALID_LANG_BODY}"),
         )
         .expect("valid language toml");
         assert_eq!(ok.language, "gem-pro");
 
         for bad in [
-            "format_version = 1\nlanguage = \" gem-pro \"\n",
-            "format_version = 1\nlanguage = \"GEM-PRO\"\n",
-            "format_version = 1\nlanguage = \"a\"\n",
-            "format_version = 2\nlanguage = \"gem-pro\"\n",
-            "format_version = 1\n",
-            "format_version = 1\nlanguage = \"gem-pro\"\nextra = 1\n",
+            format!("format_version = 1\nlanguage = \" gem-pro \"\n{VALID_LANG_BODY}"),
+            format!("format_version = 1\nlanguage = \"GEM-PRO\"\n{VALID_LANG_BODY}"),
+            format!("format_version = 1\nlanguage = \"a\"\n{VALID_LANG_BODY}"),
+            format!("format_version = 2\nlanguage = \"gem-pro\"\n{VALID_LANG_BODY}"),
+            format!("format_version = 1\n{VALID_LANG_BODY}"),
+            format!("format_version = 1\nlanguage = \"gem-pro\"\nextra = 1\n{VALID_LANG_BODY}"),
         ] {
             let err =
-                parse_language("bad.toml", bad).expect_err("invalid language must fail schema");
+                parse_language("bad.toml", &bad).expect_err("invalid language must fail schema");
             assert_eq!(err.kind, AuthoringErrorKind::SchemaValidation, "{bad}");
         }
     }
@@ -376,27 +430,27 @@ mod authoring_tests {
         let empty_dir = unique_temp_dir("empty");
         fs::write(
             empty_dir.join("pack.toml"),
-            "format_version = 1\ncontent_version = \"2026.12.1\"\n",
+            "format_version = 1\ncontent_version = \"2026.12.2\"\n",
         )
         .expect("write pack.toml");
         let empty_err =
-            compile_rule_pack_from_dir(&empty_dir, "2026.12.1").expect_err("empty data dir");
+            compile_rule_pack_from_dir(&empty_dir, "2026.12.2").expect_err("empty data dir");
         assert_eq!(empty_err.kind, AuthoringErrorKind::Integrity);
         let _ = fs::remove_dir_all(&empty_dir);
 
         let mismatch_dir = unique_temp_dir("mismatch");
         fs::write(
             mismatch_dir.join("pack.toml"),
-            "format_version = 1\ncontent_version = \"2026.12.1\"\n",
+            "format_version = 1\ncontent_version = \"2026.12.2\"\n",
         )
         .expect("write pack.toml");
         fs::write(
             mismatch_dir.join("wrong-name.toml"),
-            "format_version = 1\nlanguage = \"gem-pro\"\n",
+            format!("format_version = 1\nlanguage = \"gem-pro\"\n{VALID_LANG_BODY}"),
         )
         .expect("write wrong-name.toml");
         let mismatch_err =
-            compile_rule_pack_from_dir(&mismatch_dir, "2026.12.1").expect_err("filename mismatch");
+            compile_rule_pack_from_dir(&mismatch_dir, "2026.12.2").expect_err("filename mismatch");
         assert_eq!(mismatch_err.kind, AuthoringErrorKind::Integrity);
         assert!(mismatch_err.message.contains("does not match language"));
         let _ = fs::remove_dir_all(&mismatch_dir);
