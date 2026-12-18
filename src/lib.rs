@@ -12,7 +12,10 @@ pub mod rulepack;
 pub mod authoring;
 
 pub use error::ProsodyError;
-pub use model::{DATA_FORMAT_VERSION, LanguageRulesFile, PackMetadataFile, RulePackPayload};
+pub use model::{
+    DATA_FORMAT_VERSION, LanguageRulesFile, PackMetadataFile, ProsodyOptions, RhymeKind, Rime,
+    RulePackPayload, Stave, Stressed,
+};
 pub use prosody::{BUILTIN_RULE_PACK, Prosody};
 pub use rulepack::{
     DecodedRulePack, MAX_CONTENT_VERSION_LEN, MAX_RULE_PACK_PAYLOAD_BYTES, RULE_PACK_FORMAT_MAJOR,

@@ -1,4 +1,4 @@
-//! Serde-serializable prosody rule pack data model.
+//! Serde-serializable prosody rule pack data model and runtime value types.
 
 use std::collections::BTreeMap;
 
@@ -52,4 +52,66 @@ pub struct LanguageRulesFile {
 pub struct RulePackPayload {
     /// Loaded per-language rule sets sorted by language code.
     pub languages: Vec<LanguageRulesFile>,
+}
+
+/// Options controlling prefix skipping, stave matching, and rhyme relaxation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProsodyOptions {
+    /// Whether unstressed prefix skipping is enabled (default `true`).
+    pub prefix_skip: bool,
+    /// Whether vowel staves must match the same base vowel or diphthong (default `false`).
+    pub same_vowel: bool,
+    /// Whether Old Norse initial-loss rules apply before vowels (default `false`).
+    pub norse: bool,
+    /// Whether rhyme extraction/matching ignores vowel length and truncates codas to 1 letter.
+    pub loose: bool,
+}
+
+impl Default for ProsodyOptions {
+    fn default() -> Self {
+        Self {
+            prefix_skip: true,
+            same_vowel: false,
+            norse: false,
+            loose: false,
+        }
+    }
+}
+
+/// Normalised stressed remainder of a lemma together with any skipped unstressed prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stressed {
+    /// Language code under which the remainder was resolved.
+    pub language: String,
+    /// Normalised lemma text starting at the stressed syllable.
+    pub remainder: String,
+    /// Skipped unstressed prefix string, if one was stripped.
+    pub skipped_prefix: Option<String>,
+}
+
+/// Extracted alliteration stave of a stressed syllable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stave {
+    /// Vowel or diphthong stave with diacritics stripped.
+    Vowel(String),
+    /// Single consonant, mapped cluster stave, or self-alliterating cluster.
+    Consonant(String),
+}
+
+/// Extracted rhyme nucleus and post-vocalic coda of a stressed syllable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rime {
+    /// Stressed vowel or diphthong nucleus.
+    pub nucleus: String,
+    /// Consonants immediately following the nucleus up to the next vowel or token end.
+    pub coda: String,
+}
+
+/// Skaldic internal rhyme (*hending*) matching mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RhymeKind {
+    /// *Aðalhending*: same nucleus and same coda.
+    Full,
+    /// *Skothending*: same non-empty coda and different nucleus.
+    Half,
 }
