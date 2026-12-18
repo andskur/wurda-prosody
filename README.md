@@ -1,10 +1,10 @@
 # wurda-prosody
 
-Pure-Rust prosody (alliteration and internal rhyme) engine for the [Wurda](https://github.com/andskur/wurda) project. This initial crate provides the `WURDAPP\0` binary rule pack loader, validation, and authoring pipeline (SF-461); the stressed-syllable, stave, and rime matching rules will be implemented in SF-457 without runtime I/O, network access, clocks, randomness, or `unsafe` code.
+Pure-Rust prosody (alliteration and internal rhyme) engine for the [Wurda](https://github.com/andskur/wurda) project. It provides the `WURDAPP\0` binary rule pack loader, authoring pipeline, and pure-function stressed-syllable, stave, and rime matching engine (SF-457) without runtime I/O, network access, clocks, randomness, or `unsafe` code.
 
 ## Status and Licence
 
-Status: v0.1 skeleton (SF-461; matching engine follows in SF-457), pre-release.
+Status: v0.1 engine implemented (SF-457; SDK and CLI integration follow in SF-458 and SF-459), pre-release.
 
 Licensed under the Mozilla Public License, version 2.0 (see [LICENSE](LICENSE)).
 

@@ -1,10 +1,12 @@
 //! Runtime [`Prosody`] engine loaded from compiled `WURDAPP\0` rule packs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::error::ProsodyError;
-use crate::model::LanguageRulesFile;
+use crate::model::{LanguageRulesFile, ProsodyOptions, RhymeKind, Rime, Stave, Stressed};
 use crate::rulepack::decode_rule_pack;
 
 /// Built-in compiled `WURDAPP\0` prosody rule pack bytes.
@@ -12,11 +14,51 @@ pub const BUILTIN_RULE_PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/b
 
 static BUILTIN_INSTANCE: OnceLock<Prosody> = OnceLock::new();
 
+#[derive(Debug, Clone)]
+struct CompiledLanguageRules {
+    vowels: BTreeSet<String>,
+    diphthongs_desc: Vec<String>,
+    normalise_desc: Vec<(String, String)>,
+    length_strip_desc: Vec<(String, String)>,
+    self_alliterating_desc: Vec<String>,
+    cluster_staves_desc: Vec<(String, String)>,
+    verb_prefixes_desc: Vec<String>,
+    other_prefixes_desc: Vec<String>,
+    norse_lost_initial_desc: Vec<String>,
+    min_remainder_len: usize,
+}
+
+impl CompiledLanguageRules {
+    fn from_file(file: LanguageRulesFile) -> Self {
+        let vowels = file.vowels.into_iter().collect();
+        let diphthongs_desc = sort_strings_desc(file.diphthongs);
+        let normalise_desc = sort_pairs_desc(file.normalise);
+        let length_strip_desc = sort_pairs_desc(file.length_strip);
+        let self_alliterating_desc = sort_strings_desc(file.self_alliterating_clusters);
+        let cluster_staves_desc = sort_pairs_desc(file.cluster_staves);
+        let verb_prefixes_desc = sort_strings_desc(file.verb_prefixes);
+        let other_prefixes_desc = sort_strings_desc(file.other_prefixes);
+        let norse_lost_initial_desc = sort_strings_desc(file.norse_lost_initial);
+        Self {
+            vowels,
+            diphthongs_desc,
+            normalise_desc,
+            length_strip_desc,
+            self_alliterating_desc,
+            cluster_staves_desc,
+            verb_prefixes_desc,
+            other_prefixes_desc,
+            norse_lost_initial_desc,
+            min_remainder_len: usize::from(file.min_remainder_len),
+        }
+    }
+}
+
 /// Pure, thread-safe prosody engine holding compiled per-language rule sets.
 #[derive(Debug, Clone)]
 pub struct Prosody {
     content_version: String,
-    languages: BTreeMap<String, LanguageRulesFile>,
+    languages: BTreeMap<String, CompiledLanguageRules>,
 }
 
 impl Prosody {
@@ -36,7 +78,8 @@ impl Prosody {
         let decoded = decode_rule_pack(bytes)?;
         let mut languages = BTreeMap::new();
         for lang in decoded.payload.languages {
-            languages.insert(lang.language.clone(), lang);
+            let code = lang.language.clone();
+            languages.insert(code, CompiledLanguageRules::from_file(lang));
         }
         Ok(Self {
             content_version: decoded.content_version,
@@ -52,5 +95,349 @@ impl Prosody {
     /// Returns sorted language codes present in the loaded rule pack.
     pub fn languages(&self) -> Vec<&str> {
         self.languages.keys().map(String::as_str).collect()
+    }
+
+    /// Normalises `lemma` using the language's prosody rules: strips an optional single leading
+    /// `*`, applies Unicode NFC, lowercases, and runs the `normalise` replacement table (for
+    /// example `ƕ -> hw` and removing `₂`). Use this to key an `is_lemma` lookup identically to
+    /// [`Self::stressed_part`].
+    pub fn normalise(&self, lang: &str, lemma: &str) -> Result<String, ProsodyError> {
+        let rules = self.language_rules(lang)?;
+        let trimmed = lemma.trim();
+        let body = trimmed.strip_prefix('*').unwrap_or(trimmed);
+        Ok(normalise_text(rules, body))
+    }
+
+    /// Normalises `lemma` and skips at most one unstressed prefix when enabled and backed by
+    /// `is_lemma`. The callback receives the normalised remainder (NFC, lowercased, optional
+    /// leading `*` stripped, and `normalise` replacements applied such as `ƕ -> hw` and `₂`
+    /// removed). Returns `Ok(None)` for empty, punctuation-only, or affix lemmas.
+    pub fn stressed_part<F>(
+        &self,
+        lang: &str,
+        lemma: &str,
+        is_verb: bool,
+        opts: ProsodyOptions,
+        mut is_lemma: F,
+    ) -> Result<Option<Stressed>, ProsodyError>
+    where
+        F: FnMut(&str) -> bool,
+    {
+        let rules = self.language_rules(lang)?;
+        let trimmed = lemma.trim();
+        let body = trimmed.strip_prefix('*').unwrap_or(trimmed);
+        if body.is_empty() || body.starts_with('-') || body.ends_with('-') {
+            return Ok(None);
+        }
+        let normalised = normalise_text(rules, body);
+        if !first_token_letters(&normalised)
+            .iter()
+            .any(|letter| letter.chars().any(char::is_alphabetic))
+        {
+            return Ok(None);
+        }
+
+        if opts.prefix_skip {
+            let prefixes = if is_verb {
+                &rules.verb_prefixes_desc
+            } else {
+                &rules.other_prefixes_desc
+            };
+            for prefix in prefixes {
+                if let Some(rest) = normalised.strip_prefix(prefix.as_str())
+                    && rest.chars().next().is_some_and(char::is_alphabetic)
+                    && base_letter_count(rest) >= rules.min_remainder_len
+                    && is_lemma(rest)
+                {
+                    return Ok(Some(Stressed {
+                        language: lang.to_owned(),
+                        remainder: rest.to_owned(),
+                        skipped_prefix: Some(prefix.clone()),
+                    }));
+                }
+            }
+        }
+
+        Ok(Some(Stressed {
+            language: lang.to_owned(),
+            remainder: normalised,
+            skipped_prefix: None,
+        }))
+    }
+
+    /// Extracts the alliteration stave from the stressed syllable. Diphthongs are matched on
+    /// exact NFC letters (with diacritics preserved) so a long vowel followed by `i` or `u` (for
+    /// example `āiz`) is treated as hiatus in agreement with [`Self::rime`].
+    pub fn stave(
+        &self,
+        stressed: &Stressed,
+        opts: ProsodyOptions,
+    ) -> Result<Option<Stave>, ProsodyError> {
+        let rules = self.language_rules(&stressed.language)?;
+        let letters = first_token_letters(&stressed.remainder);
+        if letters.is_empty() {
+            return Ok(None);
+        }
+        let Some(token) = stressed.remainder.split_whitespace().next() else {
+            return Ok(None);
+        };
+        let cleaned: String = token.chars().filter(|&c| c != '(' && c != ')').collect();
+        let mut stripped = strip_diacritics(&cleaned);
+        let Some(mut first_char) = stripped.chars().next() else {
+            return Ok(None);
+        };
+        let mut letter_start = 0usize;
+
+        if opts.norse {
+            for lost in &rules.norse_lost_initial_desc {
+                if let Some(after) = stripped.strip_prefix(lost.as_str())
+                    && let Some(next_ch) = after.chars().next()
+                    && is_vowel_char(&rules.vowels, next_ch)
+                {
+                    stripped = after.to_owned();
+                    first_char = next_ch;
+                    letter_start = lost.chars().count();
+                    break;
+                }
+            }
+        }
+
+        if !first_char.is_alphabetic() {
+            return Ok(None);
+        }
+
+        if is_vowel_char(&rules.vowels, first_char) {
+            if let Some(diph) = match_diphthong(
+                letters.get(letter_start..).unwrap_or(&[]),
+                &rules.diphthongs_desc,
+            ) {
+                return Ok(Some(Stave::Vowel(diph.to_owned())));
+            }
+            return Ok(Some(Stave::Vowel(first_char.to_string())));
+        }
+
+        for cluster in &rules.self_alliterating_desc {
+            if stripped.starts_with(cluster.as_str()) {
+                return Ok(Some(Stave::Consonant(cluster.clone())));
+            }
+        }
+
+        for (cluster, mapped) in &rules.cluster_staves_desc {
+            if stripped.starts_with(cluster.as_str()) {
+                return Ok(Some(Stave::Consonant(mapped.clone())));
+            }
+        }
+
+        Ok(Some(Stave::Consonant(first_char.to_string())))
+    }
+
+    /// Extracts the rhyme nucleus and post-vocalic coda from the stressed syllable.
+    pub fn rime(
+        &self,
+        stressed: &Stressed,
+        opts: ProsodyOptions,
+    ) -> Result<Option<Rime>, ProsodyError> {
+        let rules = self.language_rules(&stressed.language)?;
+        let letters = first_token_letters(&stressed.remainder);
+        let Some(v_start) = letters
+            .iter()
+            .position(|letter| rules.vowels.contains(&strip_diacritics(letter)))
+        else {
+            return Ok(None);
+        };
+
+        let n_end = v_start
+            + match_diphthong(&letters[v_start..], &rules.diphthongs_desc)
+                .map_or(1, |diph| diph.chars().count());
+
+        let nucleus = letters[v_start..n_end].concat();
+        let mut c_end = n_end;
+        while c_end < letters.len()
+            && letters[c_end].chars().any(char::is_alphabetic)
+            && !rules.vowels.contains(&strip_diacritics(&letters[c_end]))
+        {
+            c_end += 1;
+        }
+        let coda = letters[n_end..c_end].concat();
+
+        let strict = Rime { nucleus, coda };
+        if opts.loose {
+            Ok(Some(loosen_rime(rules, &strict)))
+        } else {
+            Ok(Some(strict))
+        }
+    }
+
+    /// Reports whether two extracted staves alliterate under `opts`.
+    pub fn alliterates(&self, a: &Stave, b: &Stave, opts: ProsodyOptions) -> bool {
+        match (a, b) {
+            (Stave::Vowel(va), Stave::Vowel(vb)) => !opts.same_vowel || va == vb,
+            (Stave::Consonant(ca), Stave::Consonant(cb)) => ca == cb,
+            _ => false,
+        }
+    }
+
+    /// Reports whether two extracted rimes rhyme under `kind` and `opts` for language `lang`.
+    pub fn rhymes(
+        &self,
+        lang: &str,
+        a: &Rime,
+        b: &Rime,
+        kind: RhymeKind,
+        opts: ProsodyOptions,
+    ) -> Result<bool, ProsodyError> {
+        let rules = self.language_rules(lang)?;
+        let (a_cmp, b_cmp) = if opts.loose {
+            (loosen_rime(rules, a), loosen_rime(rules, b))
+        } else {
+            (a.clone(), b.clone())
+        };
+        let matched = match kind {
+            RhymeKind::Full => a_cmp.nucleus == b_cmp.nucleus && a_cmp.coda == b_cmp.coda,
+            RhymeKind::Half => {
+                !a_cmp.coda.is_empty() && a_cmp.coda == b_cmp.coda && a_cmp.nucleus != b_cmp.nucleus
+            }
+        };
+        Ok(matched)
+    }
+
+    fn language_rules(&self, lang: &str) -> Result<&CompiledLanguageRules, ProsodyError> {
+        self.languages
+            .get(lang)
+            .ok_or_else(|| ProsodyError::UnknownLanguage {
+                id: lang.to_owned(),
+            })
+    }
+}
+
+fn sort_strings_desc(mut items: Vec<String>) -> Vec<String> {
+    items.sort_by(|a, b| b.chars().count().cmp(&a.chars().count()).then(a.cmp(b)));
+    items
+}
+
+fn sort_pairs_desc(map: BTreeMap<String, String>) -> Vec<(String, String)> {
+    let mut items: Vec<(String, String)> = map.into_iter().collect();
+    items.sort_by(|a, b| {
+        b.0.chars()
+            .count()
+            .cmp(&a.0.chars().count())
+            .then(a.0.cmp(&b.0))
+    });
+    items
+}
+
+fn is_combining_mark(ch: char) -> bool {
+    ('\u{0300}'..='\u{036F}').contains(&ch)
+}
+
+fn is_vowel_char(vowels: &BTreeSet<String>, ch: char) -> bool {
+    let mut buf = [0u8; 4];
+    vowels.contains(ch.encode_utf8(&mut buf))
+}
+
+fn strip_diacritics(s: &str) -> String {
+    s.nfd().filter(|c| !is_combining_mark(*c)).nfc().collect()
+}
+
+fn base_letter_count(s: &str) -> usize {
+    s.chars().filter(|c| c.is_alphabetic()).count()
+}
+
+fn apply_replacements(input: &str, pairs_desc: &[(String, String)]) -> String {
+    if pairs_desc.is_empty() {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut idx = 0usize;
+    while let Some(ch) = input[idx..].chars().next() {
+        let slice = &input[idx..];
+        let mut replaced = false;
+        for (from, to) in pairs_desc {
+            if slice.starts_with(from.as_str()) {
+                out.push_str(to);
+                idx += from.len();
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            out.push(ch);
+            idx += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn first_token_letters(s: &str) -> Vec<String> {
+    let Some(token) = s.split_whitespace().next() else {
+        return Vec::new();
+    };
+    let mut letters: Vec<String> = Vec::new();
+    for ch in token.chars() {
+        if ch == '(' || ch == ')' {
+            continue;
+        }
+        if is_combining_mark(ch) {
+            if let Some(last) = letters.last_mut() {
+                last.push(ch);
+            }
+        } else {
+            let mut letter = String::with_capacity(ch.len_utf8());
+            letter.push(ch);
+            letters.push(letter);
+        }
+    }
+    letters
+}
+
+fn normalise_text(rules: &CompiledLanguageRules, body: &str) -> String {
+    let lowered = body.nfc().collect::<String>().to_lowercase();
+    apply_replacements(&lowered, &rules.normalise_desc)
+}
+
+fn match_diphthong<'a>(letters: &[String], diphthongs_desc: &'a [String]) -> Option<&'a str> {
+    for diph in diphthongs_desc {
+        let diph_len = diph.chars().count();
+        if letters.len() >= diph_len {
+            let mut matched = true;
+            for (letter, target) in letters.iter().take(diph_len).zip(diph.chars()) {
+                let mut buf = [0u8; 4];
+                if letter != target.encode_utf8(&mut buf) {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return Some(diph.as_str());
+            }
+        }
+    }
+    None
+}
+
+fn loosen_rime(rules: &CompiledLanguageRules, rime: &Rime) -> Rime {
+    let nucleus_nfc = rime.nucleus.nfc().collect::<String>();
+    let nucleus = apply_replacements(&nucleus_nfc, &rules.length_strip_desc);
+    let coda = first_token_letters(&rime.coda)
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    Rime { nucleus, coda }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_pairs_desc_prefers_longest_overlapping_key() {
+        let mut map = BTreeMap::new();
+        map.insert("ą".to_owned(), "short".to_owned());
+        map.insert("ą̄".to_owned(), "long".to_owned());
+        let sorted = sort_pairs_desc(map);
+        assert_eq!(sorted[0].0, "ą̄");
+        assert_eq!(sorted[1].0, "ą");
+        assert_eq!(apply_replacements("ą̄r", &sorted), "longr");
+        assert_eq!(apply_replacements("ąr", &sorted), "shortr");
     }
 }
