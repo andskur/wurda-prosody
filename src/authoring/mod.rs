@@ -135,7 +135,27 @@ pub fn compile_rule_pack_from_dir(
                 err.to_string(),
             )
         })?;
-        languages.push(parse_language(&name, &src)?);
+        let parsed = parse_language(&name, &src)?;
+        let stem = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+            AuthoringError::new(
+                AuthoringErrorKind::Integrity,
+                name.clone(),
+                "language",
+                "language file name must have a UTF-8 stem",
+            )
+        })?;
+        if stem != parsed.language {
+            return Err(AuthoringError::new(
+                AuthoringErrorKind::Integrity,
+                name,
+                "language",
+                format!(
+                    "filename stem '{}' does not match language '{}'",
+                    stem, parsed.language
+                ),
+            ));
+        }
+        languages.push(parsed);
     }
     languages.sort_by(|a, b| a.language.cmp(&b.language));
 

@@ -241,7 +241,32 @@ pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String,
             format!("language code '{}' must be Unicode NFC", lang.language),
         ));
     }
+    if !is_valid_language_code(&lang.language) {
+        return Err((
+            "language".to_owned(),
+            format!(
+                "language code '{}' must match ^[a-z]{{2,3}}(-[a-z0-9]+)*$",
+                lang.language
+            ),
+        ));
+    }
     Ok(())
+}
+
+pub(crate) fn is_valid_language_code(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let Some(primary) = parts.next() else {
+        return false;
+    };
+    let valid_primary =
+        (2..=3).contains(&primary.len()) && primary.bytes().all(|b| b.is_ascii_lowercase());
+    valid_primary
+        && parts.all(|subtag| {
+            !subtag.is_empty()
+                && subtag
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }
 
 pub(crate) fn is_valid_content_version(v: &str) -> bool {
