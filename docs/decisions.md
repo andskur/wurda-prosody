@@ -21,7 +21,7 @@ This log records engineering and linguistic choices made in `wurda-prosody` foll
 - **Choice:** Use `WURDAPP\0` magic bytes (`format_major = 1`, `format_minor = 0`), little-endian integers, UTF-8 `YYYY.MM.COUNTER` content version from `data/pack.toml`, 32-byte payload SHA-256, and `1 MiB` payload cap (`MAX_RULE_PACK_PAYLOAD_BYTES`), matching `wurda-alphabet`. Store one TOML file per language under `data/<lang>.toml`, validated at compile time (`build.rs`) and under the optional `authoring` feature via `jsonschema = "0.18"` (`draft202012`) and `sha2 = "0.11"`. The embedded `payload_sha256` digest covers the `postcard` payload bytes only (matching `WURDARP\0` and `WURDATP\0`); header fields such as `content_version` are syntactically validated on decode, and distributed pack authenticity is provided by outer minisign signatures.
 - **Reason:** Shares one verified binary header and dependency footprint across all pure engines, keeps `WURDAPP\0` byte-compatible with `WURDARP\0` / `WURDATP\0`, enforces `wasm32` memory safety bounds, and keeps adding new languages (such as Old Norse) data-only.
 - **Spec section:** [docs/spec.md](spec.md), `wurda/docs/decisions.md`
-- **PR:** SF-461 (wurda-prosody#1)
+- **PR:** https://github.com/andskur/wurda-prosody/pull/1
 
 ## 2026-12-18: Prosody matching API, option struct, idempotent loosening, and token handling
 
@@ -32,8 +32,8 @@ This log records engineering and linguistic choices made in `wurda-prosody` foll
   2. Apply `loosen_rime` in `rime` when `opts.loose` is `true` and idempotently in `rhymes` when `opts.loose` is `true`, so comparing either strict or already-loosened `Rime` values produces identical results.
   3. Count `min_remainder_len` over base alphabetic letters (`char::is_alphabetic`), reject prefix splits whose remainder starts with whitespace (preventing `ana handų ganganą` from skipping `ana` across a word boundary), and extract stave and rime from the first whitespace-separated token with parentheses ignored.
   4. Apply `length_strip` replacement keys sorted longest-first using greedy UTF-8 matching so multi-code-point keys such as `ą̄` (`ą` + combining macron) match before any shorter sequence, and match diphthongs on exact NFC logical letters in both `stave` and `rime` so hiatus pairs (`ēa`, `aī`, `āiz`, `ōō`) stay separate in both functions.
-  5. API signatures deviate slightly from the SF-457 sketch to stay panic-free and support SDK callers: `Prosody::stave` and `Prosody::rime` return `Result<Option<_>, ProsodyError>`, `Prosody::rhymes` takes `lang`, `is_lemma` accepts `FnMut(&str) -> bool` (receiving the normalised lemma), `Prosody::normalise(lang, lemma)` is exported so SF-458 keys its lookup identically, and `ProsodyOptions` carries `#[serde(default)]` for partial JSON deserialisation.
+  5. API signatures deviate slightly from the original design sketch to stay panic-free and support SDK callers: `Prosody::stave` and `Prosody::rime` return `Result<Option<_>, ProsodyError>`, `Prosody::rhymes` takes `lang`, `is_lemma` accepts `FnMut(&str) -> bool` (receiving the normalised lemma), `Prosody::normalise(lang, lemma)` is exported so the SDK keys its lookup identically, and `ProsodyOptions` carries `#[serde(default)]` for partial JSON deserialisation.
   6. Prefix skipping requires the remainder after a prefix to start with an alphabetic character (`char::is_alphabetic`), rejecting whitespace, hyphens, parentheses, and stray combining marks.
 - **Reason:** Keeps the engine deterministic, pure, panic-free, wasm32-ready, and unambiguous across every real `2026-10-01` headword.
 - **Spec section:** [docs/spec.md](spec.md)
-- **PR:** SF-457 (wurda-prosody#3)
+- **PR:** https://github.com/andskur/wurda-prosody/pull/3
