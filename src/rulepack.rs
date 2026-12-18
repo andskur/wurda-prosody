@@ -1,0 +1,317 @@
+//! Binary rule pack codec (`WURDAPP\0`) and structural integrity checks.
+//!
+//! # Binary Layout
+//!
+//! All multi-byte header integers use little-endian byte order:
+//!
+//! - `0..8`: magic bytes (`b"WURDAPP\0"`)
+//! - `8..10`: `format_major` (`u16` LE, currently `1`)
+//! - `10..12`: `format_minor` (`u16` LE, currently `0`)
+//! - `12..14`: `content_version_len` (`u16` LE, `1..=64`)
+//! - `14..(14 + len)`: `content_version` (UTF-8 date-plus-counter, e.g. `2026.12.1`)
+//! - next 32 bytes: `payload_sha256` (SHA-256 digest of raw `payload` bytes)
+//! - next 4 bytes: `payload_len` (`u32` LE, capped at [`MAX_RULE_PACK_PAYLOAD_BYTES`])
+//! - remaining `payload_len` bytes: `postcard`-encoded [`RulePackPayload`]
+
+use std::collections::BTreeSet;
+
+use sha2::{Digest, Sha256};
+use unicode_normalization::is_nfc;
+
+use crate::error::ProsodyError;
+use crate::model::{DATA_FORMAT_VERSION, LanguageRulesFile, RulePackPayload};
+
+/// Magic bytes identifying a Wurda Prosody rule pack.
+pub const RULE_PACK_MAGIC: &[u8; 8] = b"WURDAPP\0";
+
+/// Current supported binary rule pack major version.
+pub const RULE_PACK_FORMAT_MAJOR: u16 = 1;
+
+/// Current binary rule pack minor version.
+pub const RULE_PACK_FORMAT_MINOR: u16 = 0;
+
+/// Maximum allowed byte length of `content_version`.
+pub const MAX_CONTENT_VERSION_LEN: usize = 64;
+
+/// Maximum permitted decoded payload size (1 MiB) to guard against oversized packs.
+pub const MAX_RULE_PACK_PAYLOAD_BYTES: usize = 1024 * 1024;
+
+/// Decoded prosody rule pack header and verified payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedRulePack {
+    /// Binary pack format major version.
+    pub format_major: u16,
+    /// Binary pack format minor version.
+    pub format_minor: u16,
+    /// Rule pack content version string.
+    pub content_version: String,
+    /// Verified payload contents.
+    pub payload: RulePackPayload,
+}
+
+/// Encodes a validated payload into the `WURDAPP\0` binary rule pack format.
+#[cfg_attr(not(feature = "authoring"), allow(dead_code))]
+pub(crate) fn encode_rule_pack(
+    content_version: &str,
+    payload: &RulePackPayload,
+) -> Result<Vec<u8>, ProsodyError> {
+    if !is_valid_content_version(content_version) || content_version.len() > MAX_CONTENT_VERSION_LEN
+    {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "content_version: expected YYYY.MM.COUNTER (1..={MAX_CONTENT_VERSION_LEN} bytes), got '{content_version}'"
+            ),
+        });
+    }
+    let version_len = u16::try_from(content_version.len()).map_err(|_| ProsodyError::RulePack {
+        detail: "content_version: length overflow".to_owned(),
+    })?;
+
+    let payload_bytes = postcard::to_stdvec(payload).map_err(|err| ProsodyError::RulePack {
+        detail: format!("payload: postcard encode failure: {err}"),
+    })?;
+    if payload_bytes.len() > MAX_RULE_PACK_PAYLOAD_BYTES {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "payload_len: payload ({} bytes) exceeds limit {MAX_RULE_PACK_PAYLOAD_BYTES}",
+                payload_bytes.len()
+            ),
+        });
+    }
+    let payload_len = u32::try_from(payload_bytes.len()).map_err(|_| ProsodyError::RulePack {
+        detail: "payload_len: payload exceeds u32 maximum".to_owned(),
+    })?;
+    let hash = Sha256::digest(&payload_bytes);
+
+    let total_len = 8 + 2 + 2 + 2 + content_version.len() + 32 + 4 + payload_bytes.len();
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(RULE_PACK_MAGIC);
+    out.extend_from_slice(&RULE_PACK_FORMAT_MAJOR.to_le_bytes());
+    out.extend_from_slice(&RULE_PACK_FORMAT_MINOR.to_le_bytes());
+    out.extend_from_slice(&version_len.to_le_bytes());
+    out.extend_from_slice(content_version.as_bytes());
+    out.extend_from_slice(&hash);
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(&payload_bytes);
+    Ok(out)
+}
+
+/// Decodes and verifies a `WURDAPP\0` binary rule pack from an in-memory byte slice.
+pub fn decode_rule_pack(bytes: &[u8]) -> Result<DecodedRulePack, ProsodyError> {
+    let mut cursor = 0usize;
+
+    let magic = read_exact(bytes, &mut cursor, 8, "magic")?;
+    if magic != RULE_PACK_MAGIC {
+        return Err(ProsodyError::RulePack {
+            detail: "magic: bad header, expected WURDAPP\\0".to_owned(),
+        });
+    }
+
+    let format_major = read_u16(bytes, &mut cursor, "format_major")?;
+    let format_minor = read_u16(bytes, &mut cursor, "format_minor")?;
+    if format_major != RULE_PACK_FORMAT_MAJOR {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "format_major: unsupported version {format_major} (supported: {RULE_PACK_FORMAT_MAJOR})"
+            ),
+        });
+    }
+
+    let version_len = usize::from(read_u16(bytes, &mut cursor, "content_version_len")?);
+    if version_len == 0 || version_len > MAX_CONTENT_VERSION_LEN {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "content_version_len: expected 1..={MAX_CONTENT_VERSION_LEN}, got {version_len}"
+            ),
+        });
+    }
+    let version_bytes = read_exact(bytes, &mut cursor, version_len, "content_version")?;
+    let content_version = std::str::from_utf8(version_bytes)
+        .map(str::to_owned)
+        .map_err(|err| ProsodyError::RulePack {
+            detail: format!("content_version: invalid UTF-8: {err}"),
+        })?;
+    if !is_valid_content_version(&content_version) {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "content_version: expected YYYY.MM.COUNTER format, got '{content_version}'"
+            ),
+        });
+    }
+
+    let expected_hash = read_exact(bytes, &mut cursor, 32, "payload_sha256")?;
+    let payload_len = read_u32(bytes, &mut cursor, "payload_len")? as usize;
+    if payload_len > MAX_RULE_PACK_PAYLOAD_BYTES {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "payload_len: {payload_len} bytes exceeds maximum {MAX_RULE_PACK_PAYLOAD_BYTES}"
+            ),
+        });
+    }
+
+    let remaining = bytes.len().saturating_sub(cursor);
+    if remaining < payload_len {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "payload: truncated data, expected {payload_len} bytes, got {remaining}"
+            ),
+        });
+    }
+    if remaining > payload_len {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "payload: unexpected trailing bytes, expected {payload_len} bytes, got {remaining}"
+            ),
+        });
+    }
+
+    let payload_bytes = &bytes[cursor..];
+    let actual_hash = Sha256::digest(payload_bytes);
+    if actual_hash.as_slice() != expected_hash {
+        return Err(ProsodyError::RulePack {
+            detail: "payload_sha256: hash mismatch".to_owned(),
+        });
+    }
+
+    let (payload, unconsumed) = postcard::take_from_bytes::<RulePackPayload>(payload_bytes)
+        .map_err(|err| ProsodyError::RulePack {
+            detail: format!("payload: postcard decode failure: {err}"),
+        })?;
+    if !unconsumed.is_empty() {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "payload: {} trailing unconsumed bytes in postcard stream",
+                unconsumed.len()
+            ),
+        });
+    }
+
+    validate_payload(&payload).map_err(|(field, detail)| ProsodyError::RulePack {
+        detail: format!("{field}: {detail}"),
+    })?;
+
+    Ok(DecodedRulePack {
+        format_major,
+        format_minor,
+        content_version,
+        payload,
+    })
+}
+
+pub(crate) fn validate_payload(payload: &RulePackPayload) -> Result<(), (String, String)> {
+    if payload.languages.is_empty() {
+        return Err((
+            "languages".to_owned(),
+            "rule pack must contain at least one language".to_owned(),
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for (idx, lang) in payload.languages.iter().enumerate() {
+        validate_language(lang)
+            .map_err(|(field, msg)| (format!("languages[{idx}].{field}"), msg))?;
+        if !seen.insert(lang.language.as_str()) {
+            return Err((
+                format!("languages[{idx}].language"),
+                format!("duplicate language '{}'", lang.language),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String, String)> {
+    if lang.format_version != DATA_FORMAT_VERSION {
+        return Err((
+            "format_version".to_owned(),
+            format!(
+                "expected format_version {DATA_FORMAT_VERSION}, got {}",
+                lang.format_version
+            ),
+        ));
+    }
+    if lang.language.trim().is_empty() {
+        return Err((
+            "language".to_owned(),
+            "language code must not be empty".to_owned(),
+        ));
+    }
+    if !is_nfc(&lang.language) {
+        return Err((
+            "language".to_owned(),
+            format!("language code '{}' must be Unicode NFC", lang.language),
+        ));
+    }
+    if !is_valid_language_code(&lang.language) {
+        return Err((
+            "language".to_owned(),
+            format!(
+                "language code '{}' must match ^[a-z]{{2,3}}(-[a-z0-9]+)*$",
+                lang.language
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_valid_language_code(code: &str) -> bool {
+    let mut parts = code.split('-');
+    let Some(primary) = parts.next() else {
+        return false;
+    };
+    let valid_primary =
+        (2..=3).contains(&primary.len()) && primary.bytes().all(|b| b.is_ascii_lowercase());
+    valid_primary
+        && parts.all(|subtag| {
+            !subtag.is_empty()
+                && subtag
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+pub(crate) fn is_valid_content_version(v: &str) -> bool {
+    let mut parts = v.split('.');
+    let (Some(year), Some(month), Some(counter), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    year.len() == 4
+        && year.bytes().all(|b| b.is_ascii_digit())
+        && month.len() == 2
+        && month.bytes().all(|b| b.is_ascii_digit())
+        && matches!(month.parse::<u8>(), Ok(1..=12))
+        && !counter.is_empty()
+        && !counter.starts_with('0')
+        && counter.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn read_exact<'a>(
+    bytes: &'a [u8],
+    cursor: &mut usize,
+    len: usize,
+    field: &str,
+) -> Result<&'a [u8], ProsodyError> {
+    let end = cursor.saturating_add(len);
+    if end > bytes.len() {
+        return Err(ProsodyError::RulePack {
+            detail: format!(
+                "{field}: truncated header, needed {end} bytes, got {}",
+                bytes.len()
+            ),
+        });
+    }
+    let slice = &bytes[*cursor..end];
+    *cursor = end;
+    Ok(slice)
+}
+
+fn read_u16(bytes: &[u8], cursor: &mut usize, field: &str) -> Result<u16, ProsodyError> {
+    let raw = read_exact(bytes, cursor, 2, field)?;
+    Ok(u16::from_le_bytes([raw[0], raw[1]]))
+}
+
+fn read_u32(bytes: &[u8], cursor: &mut usize, field: &str) -> Result<u32, ProsodyError> {
+    let raw = read_exact(bytes, cursor, 4, field)?;
+    Ok(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
+}

@@ -1,0 +1,421 @@
+use proptest::prelude::*;
+use sha2::{Digest, Sha256};
+use wurda_prosody::{
+    BUILTIN_RULE_PACK, DATA_FORMAT_VERSION, LanguageRulesFile, MAX_RULE_PACK_PAYLOAD_BYTES,
+    Prosody, ProsodyError, RULE_PACK_FORMAT_MAJOR, RULE_PACK_FORMAT_MINOR, RULE_PACK_MAGIC,
+    RulePackPayload, decode_rule_pack,
+};
+
+fn build_pack(
+    magic: &[u8; 8],
+    format_major: u16,
+    format_minor: u16,
+    content_version: &[u8],
+    payload_bytes: &[u8],
+    declared_payload_len: Option<u32>,
+) -> Vec<u8> {
+    let hash = Sha256::digest(payload_bytes);
+    let version_len = u16::try_from(content_version.len()).expect("version len fits in u16");
+    let payload_len = declared_payload_len
+        .unwrap_or_else(|| u32::try_from(payload_bytes.len()).expect("payload len fits in u32"));
+    let mut out = Vec::new();
+    out.extend_from_slice(magic);
+    out.extend_from_slice(&format_major.to_le_bytes());
+    out.extend_from_slice(&format_minor.to_le_bytes());
+    out.extend_from_slice(&version_len.to_le_bytes());
+    out.extend_from_slice(content_version);
+    out.extend_from_slice(&hash);
+    out.extend_from_slice(&payload_len.to_le_bytes());
+    out.extend_from_slice(payload_bytes);
+    out
+}
+
+fn valid_payload_bytes(languages: Vec<LanguageRulesFile>) -> Vec<u8> {
+    postcard::to_stdvec(&RulePackPayload { languages }).expect("serialize test payload")
+}
+
+fn default_lang(code: &str, format_version: u16) -> LanguageRulesFile {
+    LanguageRulesFile {
+        format_version,
+        language: code.to_owned(),
+    }
+}
+
+#[test]
+fn builtin_loads_and_lists_gem_pro() {
+    let prosody = Prosody::builtin();
+    assert_eq!(prosody.rule_pack_version(), "2026.12.1");
+    assert_eq!(prosody.languages(), vec!["gem-pro"]);
+}
+
+#[test]
+fn from_rule_pack_round_trips_builtin_bytes() {
+    let prosody = Prosody::from_rule_pack(BUILTIN_RULE_PACK).expect("valid builtin pack");
+    assert_eq!(prosody.rule_pack_version(), "2026.12.1");
+    assert_eq!(prosody.languages(), vec!["gem-pro"]);
+
+    let decoded = decode_rule_pack(BUILTIN_RULE_PACK).expect("decode builtin pack");
+    assert_eq!(decoded.format_major, RULE_PACK_FORMAT_MAJOR);
+    assert_eq!(decoded.format_minor, RULE_PACK_FORMAT_MINOR);
+    assert_eq!(decoded.content_version, "2026.12.1");
+    assert_eq!(decoded.payload.languages.len(), 1);
+    assert_eq!(decoded.payload.languages[0].language, "gem-pro");
+}
+
+#[test]
+fn toml_data_files_match_builtin_pack() {
+    let pack_src = include_str!("../data/pack.toml");
+    let lang_src = include_str!("../data/gem-pro.toml");
+
+    let pack_val: toml::Value = toml::from_str(pack_src).expect("valid pack.toml");
+    let lang_val: toml::Value = toml::from_str(lang_src).expect("valid gem-pro.toml");
+
+    let prosody = Prosody::builtin();
+    assert_eq!(
+        pack_val["content_version"].as_str(),
+        Some(prosody.rule_pack_version())
+    );
+    assert_eq!(
+        pack_val["format_version"].as_integer(),
+        Some(i64::from(DATA_FORMAT_VERSION))
+    );
+    assert_eq!(lang_val["language"].as_str(), Some("gem-pro"));
+    assert_eq!(
+        lang_val["format_version"].as_integer(),
+        Some(i64::from(DATA_FORMAT_VERSION))
+    );
+}
+
+#[test]
+fn from_rule_pack_rejects_bad_magic_and_hash() {
+    let err = Prosody::from_rule_pack(b"BADMAGIC").expect_err("bad magic");
+    assert!(matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("magic")));
+
+    let mut corrupted = BUILTIN_RULE_PACK.to_vec();
+    let last = corrupted.len() - 1;
+    corrupted[last] ^= 0xff;
+    let err = Prosody::from_rule_pack(&corrupted).expect_err("hash mismatch");
+    assert!(
+        matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("payload_sha256"))
+    );
+}
+
+#[test]
+fn decode_rule_pack_rejects_every_truncation_and_trailing_bytes() {
+    for len in 0..BUILTIN_RULE_PACK.len() {
+        let err =
+            decode_rule_pack(&BUILTIN_RULE_PACK[..len]).expect_err("truncated rule pack must fail");
+        assert!(
+            matches!(err, ProsodyError::RulePack { .. }),
+            "len {len}: unexpected error {err}"
+        );
+    }
+
+    let mut with_trailing = BUILTIN_RULE_PACK.to_vec();
+    with_trailing.push(0x00);
+    let err = decode_rule_pack(&with_trailing).expect_err("trailing byte must fail");
+    assert!(matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("trailing")));
+}
+
+#[test]
+fn decode_rule_pack_rejects_header_and_size_errors() {
+    let payload = valid_payload_bytes(vec![default_lang("gem-pro", DATA_FORMAT_VERSION)]);
+
+    // Wrong format_major
+    let bad_major = build_pack(
+        RULE_PACK_MAGIC,
+        RULE_PACK_FORMAT_MAJOR + 1,
+        RULE_PACK_FORMAT_MINOR,
+        b"2026.12.1",
+        &payload,
+        None,
+    );
+    let err = decode_rule_pack(&bad_major).expect_err("wrong major");
+    assert!(
+        matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("format_major"))
+    );
+
+    // content_version_len == 0
+    let zero_ver = build_pack(
+        RULE_PACK_MAGIC,
+        RULE_PACK_FORMAT_MAJOR,
+        RULE_PACK_FORMAT_MINOR,
+        b"",
+        &payload,
+        None,
+    );
+    let err = decode_rule_pack(&zero_ver).expect_err("empty content_version");
+    assert!(
+        matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("content_version_len"))
+    );
+
+    // content_version_len > 64
+    let long_ver = [b'1'; 65];
+    let over_ver = build_pack(
+        RULE_PACK_MAGIC,
+        RULE_PACK_FORMAT_MAJOR,
+        RULE_PACK_FORMAT_MINOR,
+        &long_ver,
+        &payload,
+        None,
+    );
+    let err = decode_rule_pack(&over_ver).expect_err("oversized content_version");
+    assert!(
+        matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("content_version_len"))
+    );
+
+    // Invalid UTF-8 in content_version
+    let non_utf8_ver = build_pack(
+        RULE_PACK_MAGIC,
+        RULE_PACK_FORMAT_MAJOR,
+        RULE_PACK_FORMAT_MINOR,
+        &[0xff, 0xfe],
+        &payload,
+        None,
+    );
+    let err = decode_rule_pack(&non_utf8_ver).expect_err("non-utf8 content_version");
+    assert!(
+        matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("content_version"))
+    );
+
+    // Invalid content_version formats
+    for bad in [
+        "2026.13.1",
+        "2026.00.1",
+        "2026.12.01",
+        "2026.12",
+        "26.12.1",
+        "not-a-version",
+    ] {
+        let pack = build_pack(
+            RULE_PACK_MAGIC,
+            RULE_PACK_FORMAT_MAJOR,
+            RULE_PACK_FORMAT_MINOR,
+            bad.as_bytes(),
+            &payload,
+            None,
+        );
+        let err = decode_rule_pack(&pack).expect_err("invalid content_version format");
+        assert!(
+            matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("content_version")),
+            "{bad}: {err}"
+        );
+    }
+
+    // Oversized declared payload_len > MAX_RULE_PACK_PAYLOAD_BYTES
+    let oversized_len = u32::try_from(MAX_RULE_PACK_PAYLOAD_BYTES + 1).expect("fits u32");
+    let oversized = build_pack(
+        RULE_PACK_MAGIC,
+        RULE_PACK_FORMAT_MAJOR,
+        RULE_PACK_FORMAT_MINOR,
+        b"2026.12.1",
+        &payload,
+        Some(oversized_len),
+    );
+    let err = decode_rule_pack(&oversized).expect_err("oversized payload_len");
+    assert!(matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("payload_len")));
+
+    // Trailing unconsumed byte inside postcard stream (with valid SHA-256)
+    let mut padded_payload = payload;
+    padded_payload.push(0x42);
+    let padded = build_pack(
+        RULE_PACK_MAGIC,
+        RULE_PACK_FORMAT_MAJOR,
+        RULE_PACK_FORMAT_MINOR,
+        b"2026.12.1",
+        &padded_payload,
+        None,
+    );
+    let err = decode_rule_pack(&padded).expect_err("unconsumed postcard trailing byte");
+    assert!(matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("unconsumed")));
+}
+
+#[test]
+fn decode_rule_pack_rejects_payload_validation_errors() {
+    let cases = [
+        ("empty languages", vec![], "languages"),
+        (
+            "duplicate language",
+            vec![
+                default_lang("gem-pro", DATA_FORMAT_VERSION),
+                default_lang("gem-pro", DATA_FORMAT_VERSION),
+            ],
+            "duplicate language",
+        ),
+        (
+            "wrong data format_version",
+            vec![default_lang("gem-pro", DATA_FORMAT_VERSION + 1)],
+            "format_version",
+        ),
+        (
+            "empty language code",
+            vec![default_lang("", DATA_FORMAT_VERSION)],
+            "language",
+        ),
+        (
+            "whitespace padded language code",
+            vec![default_lang(" gem-pro ", DATA_FORMAT_VERSION)],
+            "language",
+        ),
+        (
+            "uppercase newline language code",
+            vec![default_lang("GEM PRO\n", DATA_FORMAT_VERSION)],
+            "language",
+        ),
+        (
+            "single letter language code",
+            vec![default_lang("a", DATA_FORMAT_VERSION)],
+            "language",
+        ),
+        (
+            "double hyphen language code",
+            vec![default_lang("gem--pro", DATA_FORMAT_VERSION)],
+            "language",
+        ),
+        (
+            "trailing hyphen language code",
+            vec![default_lang("gem-pro-", DATA_FORMAT_VERSION)],
+            "language",
+        ),
+    ];
+
+    for (label, langs, expected_substr) in cases {
+        let payload = valid_payload_bytes(langs);
+        let pack = build_pack(
+            RULE_PACK_MAGIC,
+            RULE_PACK_FORMAT_MAJOR,
+            RULE_PACK_FORMAT_MINOR,
+            b"2026.12.1",
+            &payload,
+            None,
+        );
+        let err = decode_rule_pack(&pack).expect_err(label);
+        assert!(
+            matches!(err, ProsodyError::RulePack { ref detail } if detail.contains(expected_substr)),
+            "{label}: unexpected error {err}"
+        );
+    }
+}
+
+#[cfg(feature = "authoring")]
+mod authoring_tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use wurda_prosody::authoring::{
+        AuthoringErrorKind, compile_rule_pack_from_dir, parse_language, parse_pack,
+    };
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "wurda-prosody-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn parse_pack_rejects_schema_and_unknown_fields() {
+        let ok = parse_pack(
+            "pack.toml",
+            "format_version = 1\ncontent_version = \"2026.12.1\"\n",
+        )
+        .expect("valid pack.toml");
+        assert_eq!(ok.content_version, "2026.12.1");
+
+        let bad_ver = parse_pack(
+            "pack.toml",
+            "format_version = 1\ncontent_version = \"2026.13.1\"\n",
+        )
+        .expect_err("invalid content_version must fail schema");
+        assert_eq!(bad_ver.kind, AuthoringErrorKind::SchemaValidation);
+
+        let unknown = parse_pack(
+            "pack.toml",
+            "format_version = 1\ncontent_version = \"2026.12.1\"\nextra = true\n",
+        )
+        .expect_err("unknown field must fail schema");
+        assert_eq!(unknown.kind, AuthoringErrorKind::SchemaValidation);
+
+        let bad_toml = parse_pack("pack.toml", "not = valid = toml")
+            .expect_err("invalid toml syntax must fail");
+        assert_eq!(bad_toml.kind, AuthoringErrorKind::TomlParse);
+    }
+
+    #[test]
+    fn parse_language_rejects_malformed_codes_and_unknown_fields() {
+        let ok = parse_language(
+            "gem-pro.toml",
+            "format_version = 1\nlanguage = \"gem-pro\"\n",
+        )
+        .expect("valid language toml");
+        assert_eq!(ok.language, "gem-pro");
+
+        for bad in [
+            "format_version = 1\nlanguage = \" gem-pro \"\n",
+            "format_version = 1\nlanguage = \"GEM-PRO\"\n",
+            "format_version = 1\nlanguage = \"a\"\n",
+            "format_version = 2\nlanguage = \"gem-pro\"\n",
+            "format_version = 1\n",
+            "format_version = 1\nlanguage = \"gem-pro\"\nextra = 1\n",
+        ] {
+            let err =
+                parse_language("bad.toml", bad).expect_err("invalid language must fail schema");
+            assert_eq!(err.kind, AuthoringErrorKind::SchemaValidation, "{bad}");
+        }
+    }
+
+    #[test]
+    fn compile_rule_pack_from_dir_rejects_filename_mismatch_and_empty_dir() {
+        let empty_dir = unique_temp_dir("empty");
+        fs::write(
+            empty_dir.join("pack.toml"),
+            "format_version = 1\ncontent_version = \"2026.12.1\"\n",
+        )
+        .expect("write pack.toml");
+        let empty_err =
+            compile_rule_pack_from_dir(&empty_dir, "2026.12.1").expect_err("empty data dir");
+        assert_eq!(empty_err.kind, AuthoringErrorKind::Integrity);
+        let _ = fs::remove_dir_all(&empty_dir);
+
+        let mismatch_dir = unique_temp_dir("mismatch");
+        fs::write(
+            mismatch_dir.join("pack.toml"),
+            "format_version = 1\ncontent_version = \"2026.12.1\"\n",
+        )
+        .expect("write pack.toml");
+        fs::write(
+            mismatch_dir.join("wrong-name.toml"),
+            "format_version = 1\nlanguage = \"gem-pro\"\n",
+        )
+        .expect("write wrong-name.toml");
+        let mismatch_err =
+            compile_rule_pack_from_dir(&mismatch_dir, "2026.12.1").expect_err("filename mismatch");
+        assert_eq!(mismatch_err.kind, AuthoringErrorKind::Integrity);
+        assert!(mismatch_err.message.contains("does not match language"));
+        let _ = fs::remove_dir_all(&mismatch_dir);
+    }
+}
+
+proptest! {
+    #[test]
+    fn decode_rule_pack_never_panics_on_arbitrary_bytes(data in proptest::collection::vec(any::<u8>(), 0..512)) {
+        let _ = decode_rule_pack(&data);
+    }
+
+    #[test]
+    fn decode_rule_pack_never_panics_on_mutated_builtin(
+        idx in 0usize..BUILTIN_RULE_PACK.len(),
+        xor in 1u8..=u8::MAX,
+    ) {
+        let mut mutated = BUILTIN_RULE_PACK.to_vec();
+        mutated[idx] ^= xor;
+        let _ = decode_rule_pack(&mutated);
+    }
+}
