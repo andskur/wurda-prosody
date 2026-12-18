@@ -250,7 +250,144 @@ pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String,
             ),
         ));
     }
+    if lang.vowels.is_empty() {
+        return Err((
+            "vowels".to_owned(),
+            "vowels list must not be empty".to_owned(),
+        ));
+    }
+    let mut vowel_set = BTreeSet::new();
+    for (idx, v) in lang.vowels.iter().enumerate() {
+        if v.len() != 1 || !v.bytes().all(|b| b.is_ascii_lowercase()) {
+            return Err((
+                format!("vowels[{idx}]"),
+                format!("vowel '{v}' must be a single lowercase ASCII letter"),
+            ));
+        }
+        if !vowel_set.insert(v.as_str()) {
+            return Err((format!("vowels[{idx}]"), format!("duplicate vowel '{v}'")));
+        }
+    }
+    validate_unique_strings("diphthongs", &lang.diphthongs, 2, false)?;
+    for (idx, d) in lang.diphthongs.iter().enumerate() {
+        if !d.chars().all(|c| {
+            let mut buf = [0u8; 4];
+            vowel_set.contains(c.encode_utf8(&mut buf))
+        }) {
+            return Err((
+                format!("diphthongs[{idx}]"),
+                format!("diphthong '{d}' must contain only declared vowels"),
+            ));
+        }
+    }
+    if !(1..=64).contains(&lang.min_remainder_len) {
+        return Err((
+            "min_remainder_len".to_owned(),
+            format!(
+                "min_remainder_len must be in 1..=64, got {}",
+                lang.min_remainder_len
+            ),
+        ));
+    }
+    for (k, v) in &lang.normalise {
+        if k.is_empty() || !is_nfc(k) {
+            return Err((
+                "normalise".to_owned(),
+                format!("normalise key '{k}' must be non-empty Unicode NFC"),
+            ));
+        }
+        if !is_nfc(v) {
+            return Err((
+                "normalise".to_owned(),
+                format!("normalise value '{v}' for '{k}' must be Unicode NFC"),
+            ));
+        }
+    }
+    for (k, v) in &lang.length_strip {
+        if k.is_empty() || !is_nfc(k) {
+            return Err((
+                "length_strip".to_owned(),
+                format!("length_strip key '{k}' must be non-empty Unicode NFC"),
+            ));
+        }
+        if v.is_empty() || !is_nfc(v) {
+            return Err((
+                "length_strip".to_owned(),
+                format!("length_strip value '{v}' for '{k}' must be non-empty Unicode NFC"),
+            ));
+        }
+    }
+    validate_unique_strings(
+        "self_alliterating_clusters",
+        &lang.self_alliterating_clusters,
+        2,
+        true,
+    )?;
+    let self_allit_set: BTreeSet<&str> = lang
+        .self_alliterating_clusters
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for (k, v) in &lang.cluster_staves {
+        if k.chars().count() < 2 || !is_nfc(k) || !is_lowercase(k) {
+            return Err((
+                "cluster_staves".to_owned(),
+                format!("cluster_staves key '{k}' must be lowercase NFC with length >= 2"),
+            ));
+        }
+        if self_allit_set.contains(k.as_str()) {
+            return Err((
+                "cluster_staves".to_owned(),
+                format!(
+                    "cluster '{k}' must not appear in both cluster_staves and self_alliterating_clusters"
+                ),
+            ));
+        }
+        if v.is_empty() || !is_nfc(v) || !is_lowercase(v) {
+            return Err((
+                "cluster_staves".to_owned(),
+                format!("cluster_staves value '{v}' for '{k}' must be non-empty lowercase NFC"),
+            ));
+        }
+    }
+    validate_unique_strings("verb_prefixes", &lang.verb_prefixes, 1, true)?;
+    validate_unique_strings("other_prefixes", &lang.other_prefixes, 1, true)?;
+    validate_unique_strings("norse_lost_initial", &lang.norse_lost_initial, 1, true)?;
     Ok(())
+}
+
+fn validate_unique_strings(
+    field: &str,
+    items: &[String],
+    min_chars: usize,
+    require_lowercase: bool,
+) -> Result<(), (String, String)> {
+    let mut seen = BTreeSet::new();
+    for (idx, item) in items.iter().enumerate() {
+        if item.chars().count() < min_chars || !is_nfc(item) {
+            return Err((
+                format!("{field}[{idx}]"),
+                format!("value '{item}' must be Unicode NFC with at least {min_chars} characters"),
+            ));
+        }
+        if require_lowercase && !is_lowercase(item) {
+            return Err((
+                format!("{field}[{idx}]"),
+                format!("value '{item}' must be lowercase"),
+            ));
+        }
+        if !seen.insert(item.as_str()) {
+            return Err((
+                format!("{field}[{idx}]"),
+                format!("duplicate value '{item}'"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_lowercase(s: &str) -> bool {
+    s.chars().all(|c| !c.is_uppercase())
 }
 
 pub(crate) fn is_valid_language_code(code: &str) -> bool {
