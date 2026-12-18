@@ -97,8 +97,21 @@ impl Prosody {
         self.languages.keys().map(String::as_str).collect()
     }
 
+    /// Normalises `lemma` using the language's prosody rules: strips an optional single leading
+    /// `*`, applies Unicode NFC, lowercases, and runs the `normalise` replacement table (for
+    /// example `ƕ -> hw` and removing `₂`). Use this to key an `is_lemma` lookup identically to
+    /// [`Self::stressed_part`].
+    pub fn normalise(&self, lang: &str, lemma: &str) -> Result<String, ProsodyError> {
+        let rules = self.language_rules(lang)?;
+        let trimmed = lemma.trim();
+        let body = trimmed.strip_prefix('*').unwrap_or(trimmed);
+        Ok(normalise_text(rules, body))
+    }
+
     /// Normalises `lemma` and skips at most one unstressed prefix when enabled and backed by
-    /// `is_lemma`. Returns `Ok(None)` for empty, punctuation-only, or affix lemmas.
+    /// `is_lemma`. The callback receives the normalised remainder (NFC, lowercased, optional
+    /// leading `*` stripped, and `normalise` replacements applied such as `ƕ -> hw` and `₂`
+    /// removed). Returns `Ok(None)` for empty, punctuation-only, or affix lemmas.
     pub fn stressed_part<F>(
         &self,
         lang: &str,
@@ -116,8 +129,7 @@ impl Prosody {
         if body.is_empty() || body.starts_with('-') || body.ends_with('-') {
             return Ok(None);
         }
-        let lowered = body.nfc().collect::<String>().to_lowercase();
-        let normalised = apply_replacements(&lowered, &rules.normalise_desc);
+        let normalised = normalise_text(rules, body);
         if !first_token_letters(&normalised)
             .iter()
             .any(|letter| letter.chars().any(char::is_alphabetic))
@@ -133,7 +145,7 @@ impl Prosody {
             };
             for prefix in prefixes {
                 if let Some(rest) = normalised.strip_prefix(prefix.as_str())
-                    && !rest.starts_with(char::is_whitespace)
+                    && rest.chars().next().is_some_and(char::is_alphabetic)
                     && base_letter_count(rest) >= rules.min_remainder_len
                     && is_lemma(rest)
                 {
@@ -153,13 +165,19 @@ impl Prosody {
         }))
     }
 
-    /// Extracts the alliteration stave from the stressed syllable.
+    /// Extracts the alliteration stave from the stressed syllable. Diphthongs are matched on
+    /// exact NFC letters (with diacritics preserved) so a long vowel followed by `i` or `u` (for
+    /// example `āiz`) is treated as hiatus in agreement with [`Self::rime`].
     pub fn stave(
         &self,
         stressed: &Stressed,
         opts: ProsodyOptions,
     ) -> Result<Option<Stave>, ProsodyError> {
         let rules = self.language_rules(&stressed.language)?;
+        let letters = first_token_letters(&stressed.remainder);
+        if letters.is_empty() {
+            return Ok(None);
+        }
         let Some(token) = stressed.remainder.split_whitespace().next() else {
             return Ok(None);
         };
@@ -168,6 +186,7 @@ impl Prosody {
         let Some(mut first_char) = stripped.chars().next() else {
             return Ok(None);
         };
+        let mut letter_start = 0usize;
 
         if opts.norse {
             for lost in &rules.norse_lost_initial_desc {
@@ -177,6 +196,7 @@ impl Prosody {
                 {
                     stripped = after.to_owned();
                     first_char = next_ch;
+                    letter_start = lost.chars().count();
                     break;
                 }
             }
@@ -187,10 +207,11 @@ impl Prosody {
         }
 
         if is_vowel_char(&rules.vowels, first_char) {
-            for diph in &rules.diphthongs_desc {
-                if stripped.starts_with(diph.as_str()) {
-                    return Ok(Some(Stave::Vowel(diph.clone())));
-                }
+            if let Some(diph) = match_diphthong(
+                letters.get(letter_start..).unwrap_or(&[]),
+                &rules.diphthongs_desc,
+            ) {
+                return Ok(Some(Stave::Vowel(diph.to_owned())));
             }
             return Ok(Some(Stave::Vowel(first_char.to_string())));
         }
@@ -225,25 +246,9 @@ impl Prosody {
             return Ok(None);
         };
 
-        let mut n_end = v_start + 1;
-        let tail = &letters[v_start..];
-        for diph in &rules.diphthongs_desc {
-            let diph_len = diph.chars().count();
-            if tail.len() >= diph_len {
-                let mut matched = true;
-                for (letter, target) in tail.iter().take(diph_len).zip(diph.chars()) {
-                    let mut buf = [0u8; 4];
-                    if letter != target.encode_utf8(&mut buf) {
-                        matched = false;
-                        break;
-                    }
-                }
-                if matched {
-                    n_end = v_start + diph_len;
-                    break;
-                }
-            }
-        }
+        let n_end = v_start
+            + match_diphthong(&letters[v_start..], &rules.diphthongs_desc)
+                .map_or(1, |diph| diph.chars().count());
 
         let nucleus = letters[v_start..n_end].concat();
         let mut c_end = n_end;
@@ -385,6 +390,31 @@ fn first_token_letters(s: &str) -> Vec<String> {
     letters
 }
 
+fn normalise_text(rules: &CompiledLanguageRules, body: &str) -> String {
+    let lowered = body.nfc().collect::<String>().to_lowercase();
+    apply_replacements(&lowered, &rules.normalise_desc)
+}
+
+fn match_diphthong<'a>(letters: &[String], diphthongs_desc: &'a [String]) -> Option<&'a str> {
+    for diph in diphthongs_desc {
+        let diph_len = diph.chars().count();
+        if letters.len() >= diph_len {
+            let mut matched = true;
+            for (letter, target) in letters.iter().take(diph_len).zip(diph.chars()) {
+                let mut buf = [0u8; 4];
+                if letter != target.encode_utf8(&mut buf) {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return Some(diph.as_str());
+            }
+        }
+    }
+    None
+}
+
 fn loosen_rime(rules: &CompiledLanguageRules, rime: &Rime) -> Rime {
     let nucleus_nfc = rime.nucleus.nfc().collect::<String>();
     let nucleus = apply_replacements(&nucleus_nfc, &rules.length_strip_desc);
@@ -393,4 +423,21 @@ fn loosen_rime(rules: &CompiledLanguageRules, rime: &Rime) -> Rime {
         .next()
         .unwrap_or_default();
     Rime { nucleus, coda }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sort_pairs_desc_prefers_longest_overlapping_key() {
+        let mut map = BTreeMap::new();
+        map.insert("ą".to_owned(), "short".to_owned());
+        map.insert("ą̄".to_owned(), "long".to_owned());
+        let sorted = sort_pairs_desc(map);
+        assert_eq!(sorted[0].0, "ą̄");
+        assert_eq!(sorted[1].0, "ą");
+        assert_eq!(apply_replacements("ą̄r", &sorted), "longr");
+        assert_eq!(apply_replacements("ąr", &sorted), "shortr");
+    }
 }

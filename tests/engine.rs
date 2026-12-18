@@ -79,6 +79,17 @@ fn alliteration_pairs_and_flags() {
     assert!(!p.alliterates(&stave_of("arjaz", same), &stave_of("ebnaz", same), same));
     assert!(!p.alliterates(&stave_of("arjaz", same), &stave_of("aihtiz", same), same));
     assert!(p.alliterates(&stave_of("arjaz", same), &stave_of("āraz", same), same));
+    // Long vowel followed by i/u is hiatus in both stave and rime.
+    assert_eq!(stave_of("āiz", same), Stave::Vowel("a".to_owned()));
+    assert_eq!(
+        rime_of("āiz", opts),
+        Rime {
+            nucleus: "ā".to_owned(),
+            coda: String::new(),
+        }
+    );
+    assert!(p.alliterates(&stave_of("āiz", same), &stave_of("arjaz", same), same));
+    assert!(!p.alliterates(&stave_of("āiz", same), &stave_of("aihtiz", same), same));
 
     let norse = ProsodyOptions {
         norse: true,
@@ -156,10 +167,15 @@ fn normalisation_and_prefix_skipping() {
         })
     );
 
+    let gast = stressed("gastiz", false, opts, &["hauzijaną"]);
+    assert_eq!(gast.skipped_prefix, None);
     assert_eq!(
-        stressed("gastiz", false, opts, &["hauzijaną"]).skipped_prefix,
-        None
+        p.stave(&gast, opts).expect("ok"),
+        Some(Stave::Consonant("g".to_owned()))
     );
+    assert_eq!(p.normalise(LANG, "*Þunraz").expect("ok"), "þunraz");
+    assert_eq!(p.normalise(LANG, "*hē₂r").expect("ok"), "hēr");
+    assert_eq!(p.normalise(LANG, "*ƕītaz").expect("ok"), "hwītaz");
     assert_eq!(
         stressed("gaburþiz", false, opts, &["burþiz"])
             .skipped_prefix
@@ -190,7 +206,13 @@ fn normalisation_and_prefix_skipping() {
         assert_eq!(s.remainder, root);
     }
 
-    for blocked in ["ananą", "gāną", "ana handų ganganą"] {
+    for blocked in [
+        "ananą",
+        "gāną",
+        "ana handų ganganą",
+        "ga-hauz",
+        "ga\u{0331}bind",
+    ] {
         let s = p
             .stressed_part(LANG, blocked, true, opts, |_| true)
             .expect("ok")
@@ -413,40 +435,67 @@ fn errors_none_returns_and_punctuation_guards() {
     );
 }
 
-fn arb_stave() -> impl Strategy<Value = Stave> {
-    prop_oneof![
-        "[a-z]{1,2}".prop_map(Stave::Vowel),
-        "[a-z]{1,2}".prop_map(Stave::Consonant)
-    ]
-}
-
-fn arb_rime() -> impl Strategy<Value = Rime> {
-    ("[aeiouāēīōūêôǫǭ]{1,2}", "[bcdfghjklmnprstvwzþ]{0,3}")
-        .prop_map(|(nucleus, coda)| Rime { nucleus, coda })
+fn arb_lemma() -> impl Strategy<Value = String> {
+    let onset = prop_oneof![
+        "", "h", "hw", "hl", "hr", "hn", "kw", "st", "sp", "sk", "w", "j", "g", "b", "f", "s", "þ",
+        "ga", "bi", "fra"
+    ];
+    let nucleus = prop_oneof![
+        "a", "e", "i", "o", "u", "ai", "au", "eu", "iu", "ā", "ē", "ī", "ō", "ū", "ê", "ô", "ǫ",
+        "ǭ", "ą̄", "į̄", "ų̄", "ǫ̂", "āi"
+    ];
+    let coda = prop_oneof!["", "r", "rj", "rd", "t", "st", "n", "nn", "l", "z"];
+    let ending = prop_oneof!["", "az", "iz", "uz", "aną", "ijaną", "ō", "ą", "ô"];
+    (onset, nucleus, coda, ending).prop_map(|(o, n, c, e)| format!("{o}{n}{c}{e}"))
 }
 
 proptest! {
     #[test]
-    fn alliterates_is_symmetric(a in arb_stave(), b in arb_stave()) {
+    fn alliterates_is_symmetric(a in arb_lemma(), b in arb_lemma()) {
         let p = engine();
-        for same_vowel in [false, true] {
-            for norse in [false, true] {
-                let opts = ProsodyOptions { prefix_skip: true, same_vowel, norse, loose: false };
-                prop_assert_eq!(p.alliterates(&a, &b, opts), p.alliterates(&b, &a, opts));
+        for prefix_skip in [false, true] {
+            for same_vowel in [false, true] {
+                for norse in [false, true] {
+                    let opts = ProsodyOptions { prefix_skip, same_vowel, norse, loose: false };
+                    let (Ok(Some(sa)), Ok(Some(sb))) = (
+                        p.stressed_part(LANG, &a, true, opts, |_| false),
+                        p.stressed_part(LANG, &b, true, opts, |_| false),
+                    ) else {
+                        continue;
+                    };
+                    if let (Ok(Some(sta)), Ok(Some(stb))) = (p.stave(&sa, opts), p.stave(&sb, opts)) {
+                        prop_assert_eq!(p.alliterates(&sta, &stb, opts), p.alliterates(&stb, &sta, opts));
+                    }
+                }
             }
         }
     }
 
     #[test]
-    fn rhymes_is_symmetric(a in arb_rime(), b in arb_rime()) {
+    fn rhymes_is_symmetric(a in arb_lemma(), b in arb_lemma()) {
         let p = engine();
         for kind in [RhymeKind::Full, RhymeKind::Half] {
             for loose in [false, true] {
                 let opts = ProsodyOptions { prefix_skip: true, same_vowel: false, norse: false, loose };
-                prop_assert_eq!(
-                    p.rhymes(LANG, &a, &b, kind, opts).expect("ok"),
-                    p.rhymes(LANG, &b, &a, kind, opts).expect("ok")
-                );
+                let (Ok(Some(sa)), Ok(Some(sb))) = (
+                    p.stressed_part(LANG, &a, true, opts, |_| false),
+                    p.stressed_part(LANG, &b, true, opts, |_| false),
+                ) else {
+                    continue;
+                };
+                if let (Ok(Some(ra)), Ok(Some(rb))) = (p.rime(&sa, opts), p.rime(&sb, opts)) {
+                    prop_assert_eq!(
+                        p.rhymes(LANG, &ra, &rb, kind, opts).expect("ok"),
+                        p.rhymes(LANG, &rb, &ra, kind, opts).expect("ok")
+                    );
+                    let strict = ProsodyOptions { loose: false, ..opts };
+                    if let (Ok(Some(sra)), Ok(Some(srb))) = (p.rime(&sa, strict), p.rime(&sb, strict)) {
+                        prop_assert_eq!(
+                            p.rhymes(LANG, &sra, &srb, kind, opts).expect("ok"),
+                            p.rhymes(LANG, &srb, &sra, kind, opts).expect("ok")
+                        );
+                    }
+                }
             }
         }
     }
@@ -460,4 +509,17 @@ proptest! {
             let _ = p.rime(&s, opts);
         }
     }
+}
+
+#[cfg(feature = "authoring")]
+#[test]
+fn prosody_options_serde_defaults() {
+    let empty: ProsodyOptions = serde_json::from_str("{}").expect("default options");
+    assert_eq!(empty, ProsodyOptions::default());
+    let partial: ProsodyOptions =
+        serde_json::from_str("{\"norse\":true}").expect("partial options");
+    assert!(partial.prefix_skip);
+    assert!(partial.norse);
+    assert!(!partial.same_vowel);
+    assert!(!partial.loose);
 }

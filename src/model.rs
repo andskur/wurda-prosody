@@ -56,6 +56,7 @@ pub struct RulePackPayload {
 
 /// Options controlling prefix skipping, stave matching, and rhyme relaxation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProsodyOptions {
     /// Whether unstressed prefix skipping is enabled (default `true`).
     pub prefix_skip: bool,
