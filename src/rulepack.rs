@@ -323,11 +323,24 @@ pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String,
         2,
         true,
     )?;
+    let self_allit_set: BTreeSet<&str> = lang
+        .self_alliterating_clusters
+        .iter()
+        .map(String::as_str)
+        .collect();
     for (k, v) in &lang.cluster_staves {
         if k.chars().count() < 2 || !is_nfc(k) || !is_lowercase(k) {
             return Err((
                 "cluster_staves".to_owned(),
                 format!("cluster_staves key '{k}' must be lowercase NFC with length >= 2"),
+            ));
+        }
+        if self_allit_set.contains(k.as_str()) {
+            return Err((
+                "cluster_staves".to_owned(),
+                format!(
+                    "cluster '{k}' must not appear in both cluster_staves and self_alliterating_clusters"
+                ),
             ));
         }
         if v.is_empty() || !is_nfc(v) || !is_lowercase(v) {
