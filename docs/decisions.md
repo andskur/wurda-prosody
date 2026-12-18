@@ -22,3 +22,18 @@ This log records engineering and linguistic choices made in `wurda-prosody` foll
 - **Reason:** Shares one verified binary header and dependency footprint across all pure engines, keeps `WURDAPP\0` byte-compatible with `WURDARP\0` / `WURDATP\0`, enforces `wasm32` memory safety bounds, and keeps adding new languages (such as Old Norse) data-only.
 - **Spec section:** [docs/spec.md](spec.md), `wurda/docs/decisions.md`
 - **PR:** SF-461 (wurda-prosody#1)
+
+## 2026-12-18: Prosody matching API, option struct, idempotent loosening, and token handling
+
+- **Question:** How to structure options passed to `stressed_part`, `stave`, `rime`, `alliterates`, and `rhymes`, how `--loose` interacts with pre-extracted `Rime` values, and how prefix skipping handles multi-word lemmas and combining marks.
+- **Options:** Separate option structs per method vs one unified `ProsodyOptions`; require callers to re-extract rimes under `--loose` vs apply idempotent `loosen_rime` in both `rime` and `rhymes`; count UTF-8 chars/bytes vs base alphabetic letters for `min_remainder_len`.
+- **Choice:**
+  1. Use a single `ProsodyOptions { prefix_skip, same_vowel, norse, loose }` (`Copy`, `Default` = `prefix_skip: true`, others `false`) across all engine methods so SDK callers pass one consistent flag bundle.
+  2. Apply `loosen_rime` in `rime` when `opts.loose` is `true` and idempotently in `rhymes` when `opts.loose` is `true`, so comparing either strict or already-loosened `Rime` values produces identical results.
+  3. Count `min_remainder_len` over base alphabetic letters (`char::is_alphabetic`), reject prefix splits whose remainder starts with whitespace (preventing `ana handų ganganą` from skipping `ana` across a word boundary), and extract stave and rime from the first whitespace-separated token with parentheses ignored.
+  4. Apply `length_strip` replacement keys sorted longest-first using greedy UTF-8 matching so multi-code-point keys such as `ą̄` (`ą` + combining macron) match before any shorter sequence, and match diphthongs on exact NFC logical letters in both `stave` and `rime` so hiatus pairs (`ēa`, `aī`, `āiz`, `ōō`) stay separate in both functions.
+  5. API signatures deviate slightly from the SF-457 sketch to stay panic-free and support SDK callers: `Prosody::stave` and `Prosody::rime` return `Result<Option<_>, ProsodyError>`, `Prosody::rhymes` takes `lang`, `is_lemma` accepts `FnMut(&str) -> bool` (receiving the normalised lemma), `Prosody::normalise(lang, lemma)` is exported so SF-458 keys its lookup identically, and `ProsodyOptions` carries `#[serde(default)]` for partial JSON deserialisation.
+  6. Prefix skipping requires the remainder after a prefix to start with an alphabetic character (`char::is_alphabetic`), rejecting whitespace, hyphens, parentheses, and stray combining marks.
+- **Reason:** Keeps the engine deterministic, pure, panic-free, wasm32-ready, and unambiguous across every real `2026-10-01` headword.
+- **Spec section:** [docs/spec.md](spec.md)
+- **PR:** SF-457 (wurda-prosody#3)

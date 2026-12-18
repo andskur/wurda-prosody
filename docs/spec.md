@@ -1,6 +1,6 @@
 # Wurda Prosody Rules
 
-Specification of the alliteration and internal rhyme rules to be implemented by the `wurda-prosody` engine (SF-457) and exposed through `wurda` (`Core::alliterate`, `Core::rhyme`, `wurda alliterate`, and `wurda rhyme`, SF-458 and SF-459). Every rule follows the design agreed for Epic 13 (SF-455), and every Proto-Germanic example comes from the pinned English Wiktionary `2026-10-01` Wiktextract dataset (`kaikki.org`) via `wurda-lexicon-data`.
+Specification of the alliteration and internal rhyme rules implemented by the `wurda-prosody` engine (SF-457) and to be exposed through `wurda` (`Core::alliterate`, `Core::rhyme`, `wurda alliterate`, and `wurda rhyme`, SF-458 and SF-459). Every rule follows the design agreed for Epic 13 (SF-455), and every Proto-Germanic example comes from the pinned English Wiktionary `2026-10-01` Wiktextract dataset (`kaikki.org`) via `wurda-lexicon-data`.
 
 ## Verse Devices
 
