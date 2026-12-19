@@ -5,6 +5,11 @@ edition = "2024"
 license = "MPL-2.0"
 description = "Alliteration and internal rhyme (prosody) engine for Wurda"
 repository = "https://github.com/andskur/wurda-prosody"
+readme = "README.md"
+rust-version = "1.100.1"
+keywords = ["prosody", "alliteration", "rhyme", "proto-germanic", "linguistics"]
+categories = ["text-processing", "internationalization", "wasm"]
+exclude = [".github/*", "docs/*"]
 
 [features]
 default = []
