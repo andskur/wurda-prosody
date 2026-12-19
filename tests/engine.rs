@@ -435,6 +435,196 @@ fn errors_none_returns_and_punctuation_guards() {
     );
 }
 
+#[test]
+fn root_key_extraction_and_guards() {
+    let p = engine();
+    let opts = ProsodyOptions::default();
+
+    for (lemma, expected) in [
+        ("harjaz", Some("harj")),
+        ("haitaną", Some("hait")),
+        ("arjaz", Some("arj")),
+        ("hwarjaz", Some("hwarj")),
+        ("weraz", Some("wer")),
+        ("wēraz", Some("wēr")),
+        ("*ƕĪtaz", Some("hwīt")),
+        ("*hē₂r", Some("hēr")),
+        ("ginn(ij)az", Some("ginn")),
+        ("str", None),
+    ] {
+        let s = stressed(lemma, false, opts, &[]);
+        assert_eq!(p.root_key(&s).expect("ok").as_deref(), expected, "{lemma}");
+    }
+
+    let andaswarjana = stressed("andaswarjaną", true, opts, &["swarjaną"]);
+    assert_eq!(andaswarjana.skipped_prefix.as_deref(), Some("anda"));
+    assert_eq!(
+        p.root_key(&andaswarjana).expect("ok").as_deref(),
+        Some("swarj")
+    );
+
+    let gahaita = stressed("gahaitą", false, opts, &["haitą"]);
+    assert_eq!(gahaita.skipped_prefix.as_deref(), Some("ga"));
+    assert_eq!(p.root_key(&gahaita).expect("ok").as_deref(), Some("hait"));
+
+    let hand_built = Stressed {
+        language: LANG.to_owned(),
+        remainder: "*Harjabrandaz".to_owned(),
+        skipped_prefix: None,
+    };
+    assert_eq!(
+        p.root_key(&hand_built).expect("ok").as_deref(),
+        Some("harj")
+    );
+
+    let digit_lead = Stressed {
+        language: LANG.to_owned(),
+        remainder: "1har".to_owned(),
+        skipped_prefix: None,
+    };
+    assert_eq!(p.root_key(&digit_lead).expect("ok"), None);
+
+    let hyphen_coda = Stressed {
+        language: LANG.to_owned(),
+        remainder: "ar-jaz".to_owned(),
+        skipped_prefix: None,
+    };
+    assert_eq!(p.root_key(&hyphen_coda).expect("ok").as_deref(), Some("ar"));
+
+    let bad = Stressed {
+        language: "non".to_owned(),
+        remainder: "harjaz".to_owned(),
+        skipped_prefix: None,
+    };
+    assert!(matches!(
+        p.root_key(&bad),
+        Err(ProsodyError::UnknownLanguage { .. })
+    ));
+}
+
+#[test]
+fn same_root_matching_and_directionality() {
+    let p = engine();
+    let opts = ProsodyOptions::default();
+
+    let harjaz = stressed("harjaz", false, opts, &[]);
+    let arjaz = stressed("arjaz", false, opts, &[]);
+    let haitana = stressed("haitaną", true, opts, &[]);
+
+    for (label, query, cand) in [
+        (
+            "harjaz/Harjabrandaz",
+            &harjaz,
+            stressed("Harjabrandaz", false, opts, &[]),
+        ),
+        (
+            "harjaz/harjōną",
+            &harjaz,
+            stressed("harjōną", true, opts, &[]),
+        ),
+        (
+            "harjaz/harjafulką",
+            &harjaz,
+            stressed("harjafulką", false, opts, &[]),
+        ),
+        (
+            "arjaz/arjōstaz",
+            &arjaz,
+            stressed("arjōstaz", false, opts, &[]),
+        ),
+        ("arjaz/arjōzô", &arjaz, stressed("arjōzô", false, opts, &[])),
+        ("arjaz/arjaną", &arjaz, stressed("arjaną", true, opts, &[])),
+        (
+            "haitaną/haitanaz",
+            &haitana,
+            stressed("haitanaz", false, opts, &[]),
+        ),
+        (
+            "haitaną/haitandz",
+            &haitana,
+            stressed("haitandz", false, opts, &[]),
+        ),
+        (
+            "haitaną/haitaz",
+            &haitana,
+            stressed("haitaz", false, opts, &[]),
+        ),
+        (
+            "haitaną/gahaitą",
+            &haitana,
+            stressed("gahaitą", false, opts, &["haitą"]),
+        ),
+        (
+            "haitaną/uzhaitaną",
+            &haitana,
+            stressed("uzhaitaną", true, opts, &["haitaną"]),
+        ),
+        ("harjaz/harjaz", &harjaz, harjaz.clone()),
+    ] {
+        assert!(p.same_root(query, &cand).expect("ok"), "{label}");
+    }
+
+    for (label, query, cand) in [
+        (
+            "harjaz/hwarjaz",
+            &harjaz,
+            stressed("hwarjaz", false, opts, &[]),
+        ),
+        (
+            "harjaz/andaswarjaną",
+            &harjaz,
+            stressed("andaswarjaną", true, opts, &["swarjaną"]),
+        ),
+        (
+            "harjaz/warjaz",
+            &harjaz,
+            stressed("warjaz", false, opts, &[]),
+        ),
+        ("harjaz/arjaz", &harjaz, arjaz.clone()),
+        (
+            "harjaz/Hlūdaharjaz",
+            &harjaz,
+            stressed("Hlūdaharjaz", false, opts, &[]),
+        ),
+        (
+            "weraz/wēraz",
+            &stressed("weraz", false, opts, &[]),
+            stressed("wēraz", false, opts, &[]),
+        ),
+        (
+            "bą/bą̄r",
+            &stressed("bą", false, opts, &[]),
+            stressed("bą̄r", false, opts, &[]),
+        ),
+        (
+            "str/straz",
+            &stressed("str", false, opts, &[]),
+            stressed("straz", false, opts, &[]),
+        ),
+    ] {
+        assert!(!p.same_root(query, &cand).expect("ok"), "{label}");
+    }
+
+    let kara = stressed("karą", false, opts, &[]);
+    let karjana = stressed("karjaną", true, opts, &[]);
+    assert!(p.same_root(&kara, &karjana).expect("ok"));
+    assert!(!p.same_root(&karjana, &kara).expect("ok"));
+
+    let bad = Stressed {
+        language: "non".to_owned(),
+        remainder: "harjaz".to_owned(),
+        skipped_prefix: None,
+    };
+    assert!(matches!(
+        p.same_root(&bad, &harjaz),
+        Err(ProsodyError::UnknownLanguage { .. })
+    ));
+    assert!(matches!(
+        p.same_root(&harjaz, &bad),
+        Err(ProsodyError::UnknownLanguage { .. })
+    ));
+}
+
 fn arb_lemma() -> impl Strategy<Value = String> {
     let onset = prop_oneof![
         "", "h", "hw", "hl", "hr", "hn", "kw", "st", "sp", "sk", "w", "j", "g", "b", "f", "s", "þ",
@@ -501,12 +691,45 @@ proptest! {
     }
 
     #[test]
+    fn same_root_is_reflexive_when_root_key_exists(a in arb_lemma()) {
+        let p = engine();
+        let opts = ProsodyOptions::default();
+        if let Ok(Some(sa)) = p.stressed_part(LANG, &a, true, opts, |_| false) {
+            let has_key = p.root_key(&sa).expect("ok").is_some();
+            prop_assert_eq!(p.same_root(&sa, &sa).expect("ok"), has_key);
+        }
+    }
+
+    #[test]
+    fn same_root_matches_root_key_prefix(a in arb_lemma(), b in arb_lemma()) {
+        let p = engine();
+        let opts = ProsodyOptions::default();
+        let (Ok(Some(sa)), Ok(Some(sb))) = (
+            p.stressed_part(LANG, &a, true, opts, |_| false),
+            p.stressed_part(LANG, &b, true, opts, |_| false),
+        ) else {
+            return Ok(());
+        };
+        let same = p.same_root(&sa, &sb).expect("ok");
+        match p.root_key(&sa).expect("ok") {
+            None => prop_assert!(!same),
+            Some(key) => {
+                if same {
+                    prop_assert!(sb.remainder.starts_with(&key));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn engine_never_panics_on_arbitrary_utf8(input in ".*") {
         let p = engine();
         let opts = ProsodyOptions::default();
         if let Ok(Some(s)) = p.stressed_part(LANG, &input, true, opts, |_| false) {
             let _ = p.stave(&s, opts);
             let _ = p.rime(&s, opts);
+            let _ = p.root_key(&s);
+            let _ = p.same_root(&s, &s);
         }
     }
 }
