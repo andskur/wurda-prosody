@@ -37,3 +37,16 @@ This log records engineering and linguistic choices made in `wurda-prosody` foll
 - **Reason:** Keeps the engine deterministic, pure, panic-free, wasm32-ready, and unambiguous across every real `2026-10-01` headword.
 - **Spec section:** [docs/spec.md](spec.md)
 - **PR:** https://github.com/andskur/wurda-prosody/pull/3
+
+## 2026-12-19: Root-key extraction and same-root filtering
+
+- **Question:** How to identify and hide same-root compounds, derivatives, and participle headwords (such as `*Harjabrandaz`, `*harjōną`, `*haitanaz`, and `*haitandz`) in both `alliterate` and `rhyme`.
+- **Options:** Filter using etymology links from the lexicon vs define a pure root-key prefix rule inside `wurda-prosody` on the stressed syllable.
+- **Choice:**
+  1. Export `Prosody::root_key(&Stressed) -> Result<Option<String>, ProsodyError>` returning the normalised stressed first token from its start up to the end of the rime (onset, nucleus, and coda consonants up to the next vowel), sharing the exact rime boundary helper with `Prosody::rime`.
+  2. Export `Prosody::same_root(&Stressed, &Stressed) -> Result<bool, ProsodyError>` performing a directional prefix match of the candidate's normalised stressed first token against the query's root key on logical NFC letter boundaries (so combining diacritics such as `ą̄` never match a shorter base vowel `ą`).
+  3. Preserve diacritics after normalisation (so `*weraz` does not match `*wēraz`), return `Ok(None)` / `Ok(false)` for vowelless or non-alphabetic-leading remainders, and accept unrelated homonyms with the same root syllable being hidden too.
+  4. Keep `data/pack.toml` content version unchanged at `2026.12.2` because no rule data file changed.
+- **Reason:** Keeps same-root filtering pure, deterministic, language-independent, and zero-I/O inside `wurda-prosody` without changing the `WURDAPP\0` rule pack format or the `.wpk` v1 lexicon pack format.
+- **Spec section:** [docs/spec.md](spec.md) (Same-Root Filtering)
+- **PR:** pending

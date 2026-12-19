@@ -239,25 +239,11 @@ impl Prosody {
     ) -> Result<Option<Rime>, ProsodyError> {
         let rules = self.language_rules(&stressed.language)?;
         let letters = first_token_letters(&stressed.remainder);
-        let Some(v_start) = letters
-            .iter()
-            .position(|letter| rules.vowels.contains(&strip_diacritics(letter)))
-        else {
+        let Some((v_start, n_end, c_end)) = stressed_rime_bounds(rules, &letters) else {
             return Ok(None);
         };
 
-        let n_end = v_start
-            + match_diphthong(&letters[v_start..], &rules.diphthongs_desc)
-                .map_or(1, |diph| diph.chars().count());
-
         let nucleus = letters[v_start..n_end].concat();
-        let mut c_end = n_end;
-        while c_end < letters.len()
-            && letters[c_end].chars().any(char::is_alphabetic)
-            && !rules.vowels.contains(&strip_diacritics(&letters[c_end]))
-        {
-            c_end += 1;
-        }
         let coda = letters[n_end..c_end].concat();
 
         let strict = Rime { nucleus, coda };
@@ -266,6 +252,31 @@ impl Prosody {
         } else {
             Ok(Some(strict))
         }
+    }
+
+    /// Extracts the normalised root key of the stressed syllable: onset, nucleus, and coda
+    /// consonants up to the next vowel (for example `harjaz` -> `harj`, `haitaną` -> `hait`,
+    /// `arjaz` -> `arj`). Returns `Ok(None)` when the stressed remainder has no extractable rime
+    /// or begins with a non-alphabetic character.
+    pub fn root_key(&self, stressed: &Stressed) -> Result<Option<String>, ProsodyError> {
+        let rules = self.language_rules(&stressed.language)?;
+        let letters = normalised_stressed_letters(rules, stressed);
+        Ok(root_key_letters(rules, &letters).map(|slice| slice.concat()))
+    }
+
+    /// Reports whether `candidate` shares the same root syllable as `query`: `true` when
+    /// `candidate`'s normalised stressed first token starts with `query`'s root key on logical
+    /// NFC letter boundaries (so combining diacritics never split a base vowel).
+    /// Returns `Ok(false)` when `query` has no root key.
+    pub fn same_root(&self, query: &Stressed, candidate: &Stressed) -> Result<bool, ProsodyError> {
+        let query_rules = self.language_rules(&query.language)?;
+        let cand_rules = self.language_rules(&candidate.language)?;
+        let query_letters = normalised_stressed_letters(query_rules, query);
+        let Some(key) = root_key_letters(query_rules, &query_letters) else {
+            return Ok(false);
+        };
+        let cand_letters = normalised_stressed_letters(cand_rules, candidate);
+        Ok(cand_letters.starts_with(key))
     }
 
     /// Reports whether two extracted staves alliterate under `opts`.
@@ -393,6 +404,47 @@ fn first_token_letters(s: &str) -> Vec<String> {
 fn normalise_text(rules: &CompiledLanguageRules, body: &str) -> String {
     let lowered = body.nfc().collect::<String>().to_lowercase();
     apply_replacements(&lowered, &rules.normalise_desc)
+}
+
+fn normalised_stressed_letters(rules: &CompiledLanguageRules, stressed: &Stressed) -> Vec<String> {
+    let trimmed = stressed.remainder.trim();
+    let body = trimmed.strip_prefix('*').unwrap_or(trimmed);
+    let norm = normalise_text(rules, body);
+    first_token_letters(&norm)
+}
+
+fn stressed_rime_bounds(
+    rules: &CompiledLanguageRules,
+    letters: &[String],
+) -> Option<(usize, usize, usize)> {
+    let v_start = letters
+        .iter()
+        .position(|letter| rules.vowels.contains(&strip_diacritics(letter)))?;
+    let n_end = v_start
+        + match_diphthong(&letters[v_start..], &rules.diphthongs_desc)
+            .map_or(1, |diph| diph.chars().count());
+    let mut c_end = n_end;
+    while c_end < letters.len()
+        && letters[c_end].chars().any(char::is_alphabetic)
+        && !rules.vowels.contains(&strip_diacritics(&letters[c_end]))
+    {
+        c_end += 1;
+    }
+    Some((v_start, n_end, c_end))
+}
+
+fn root_key_letters<'a>(
+    rules: &CompiledLanguageRules,
+    letters: &'a [String],
+) -> Option<&'a [String]> {
+    let (v_start, _, c_end) = stressed_rime_bounds(rules, letters)?;
+    if !letters[..v_start]
+        .iter()
+        .all(|letter| letter.chars().any(char::is_alphabetic))
+    {
+        return None;
+    }
+    Some(&letters[..c_end])
 }
 
 fn match_diphthong<'a>(letters: &[String], diphthongs_desc: &'a [String]) -> Option<&'a str> {
