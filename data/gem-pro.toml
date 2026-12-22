@@ -55,5 +55,5 @@ words = ["an", "ana", "at", "bi", "in", "af", "uz", "und", "ubar", "after", "mi�
 
 [[unstressed_word_groups]]
 group = "conjunctions_and_particles"
-source = "Sievers 1893, §28, p. 46"
-words = ["uh", "jah", "ak", "ef", "ni", "ne", "en", "þan", "þau", "swā", "ok", "uk"]
+source = "Sievers 1893, §28, p. 46; Marold 2011, p. 92"
+words = ["uh", "jah", "ak", "ef", "ni", "nis", "ne", "en", "þan", "þau", "swā", "ok", "uk"]

@@ -17,7 +17,7 @@ Six verse forms are supported:
 
 Texts in Proto-Germanic (`gem-pro`) may be checked against all six forms, but only `germanic_long_line` is reported as a form of that period. Any match with the five later Old Norse metres carries the label `modern_use` ("modern use of a later Norse metre"). When no specific metre is requested for a Proto-Germanic text, `germanic_long_line` appears first and the five later Norse metres follow as a separate group.
 
-For early runic and Proto-Germanic texts, the `germanic_long_line` check covers alliteration only and always includes a note stating that rhythm was not judged. This follows Marold (2011, p. 86), who rejects the Stentoften inscription (`DR 357`) as verse despite its alliteration because alliteration alone is not sufficient to prove metrical verse.
+For early runic and Proto-Germanic texts, the `germanic_long_line` check covers alliteration only and always includes a note stating that rhythm was not judged and that alliteration alone does not prove verse, because short texts can alliterate by chance. This follows Marold (2011, p. 86), who rejects the Stentoften inscription (`DR 357`) as verse despite its alliteration because alliteration alone is not sufficient to prove metrical verse.
 
 Input is normalised text (Latin orthography with standard vowel length and quality marks). Raw Younger Futhark is out of scope because it conflates voiced and unvoiced stops and merges vowels. A user's own text is always labelled `composition`, never `attested`.
 
@@ -58,10 +58,10 @@ In the checker, stress is determined in this order:
 
 1. An explicit stress mark supplied by the caller (`stressed` or `unstressed`).
 2. A part-of-speech tag supplied by the caller or resolved from the lexicon (for `gem-pro`).
-3. The language's cited list of normally unstressed words (pronouns, prepositions, conjunctions, particles, and finite auxiliaries; Sievers 1893, §§27-28, pp. 45-46).
+3. The language's cited list of normally unstressed words (pronouns, prepositions, conjunctions, particles, and finite auxiliaries; Sievers 1893, §§27-28, pp. 45-46). For Proto-Germanic and early runic (`gem-pro`), this list includes the archaic negation particles `ni` (Sievers 1893, §28, p. 46) and `nis` (Marold 2011, p. 92, Eggja C-1). Classical Old Norse (`non`) keeps `né` only and does not include `ni` or `nis`.
 4. Otherwise, default the word to stressed and record an assumption (`assumed_stressed`).
 
-If a line lacks enough staves among strongly stressed words, a pronoun, particle, preposition, conjunction, or auxiliary may be promoted to carry a stave (for example *sú* in *Atlamál* 1 or *hann* in *Háttatal* 1). Promotion is reported as an assumption, not as a miss (Sievers 1893, §§27-28, pp. 45-46).
+If a line lacks enough staves among strongly stressed words, a pronoun, particle, preposition, conjunction, or auxiliary may be promoted to carry a stave (for example *sú* in *Atlamál* 1 or *hann* in *Háttatal* 1). Promotion is reported as an assumption, not as a miss (Sievers 1893, §§27-28, pp. 45-46). A pronoun or particle is never promoted to make up a half-line or full line of its own when the line has no naturally stressed word.
 
 ## Syllables, Weight, Resolution, and Merged Words
 
@@ -100,7 +100,7 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 - **Period:** Proto-Germanic / early runic and inherited across Old Norse.
 - **Structure:** Two half-lines (on-verse and off-verse) linked across a caesura (Marold 2011, pp. 74-75; Pettit 2023, p. 20 n. 26).
 - **Staves:** The first stressed word of the second half-line carries the head stave (*höfuðstafr*). At least one stressed word (up to two) in the first half-line must alliterate with it (Sievers 1893, §18.1, p. 36; Marold 2011, p. 74; Pettit 2023, p. 20 n. 26). Unstressed syllables may precede the first stress.
-- **Early texts note:** For `gem-pro`, rhythm and syllable weight are not judged; the checker evaluates alliteration only and always reports `rhythm_not_judged` (Marold 2011, p. 86).
+- **Early texts note:** For `gem-pro`, rhythm and syllable weight are not judged; the checker evaluates alliteration only and always reports `rhythm_not_judged`, adding that alliteration alone does not prove verse because short texts can alliterate by chance (Marold 2011, p. 86). When line breaks are chosen automatically, `germanic_long_line` never answers `fits`. If a bounded division alliterates, it answers `cannot_tell` with reason code `division_not_given` ("alliterates if divided like this; add line breaks to check it").
 
 ### 2. Fornyrðislag (`fornyrdislag`)
 
@@ -114,7 +114,7 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 
 - **Period:** Old Norse (Eddic speech metre).
 - **Structure:** Normally four long lines (eight half-lines) per stanza, with each long line obeying the same stave rule as *fornyrðislag* (Sievers 1893, §49, p. 71; Pettit 2023, p. 3).
-- **Positions and stresses:** Two stressed positions (up to four words with secondary stress) and normally five or more metrical positions per half-line after resolution, with no upper cap (Pettit 2023, p. 3; Finnur Jónsson 1892, p. 42; Frog 2023, p. 10 n. 6). Occasional four-position half-lines are attested in *Atlamál* (Sievers 1893, §49.3, p. 72).
+- **Positions and stresses:** Two stressed positions (up to four words with secondary stress) and normally five metrical positions per half-line after resolution, occasionally four (Sievers 1893, §49.1, §49.3, pp. 71-72) or six (Sievers 1893, §50.9, p. 78; §52a, p. 78). Lines longer than six resolved positions are rejected (Sievers 1893, §50.9, p. 78, describes seven-position lines as doubtful; see also Finnur Jónsson 1892, p. 42; Pettit 2023, p. 3; Frog 2023, p. 10 n. 6). Occasional four-position half-lines are attested in *Atlamál* (Sievers 1893, §49.3, p. 72).
 - **Stanza disambiguation:** Because individual lines can overlap in length with *fornyrðislag* (Sievers 1893, §52, pp. 78-79), *málaháttr* requires that at least half of resolved half-lines have five or more positions. This verdict is independent of whether other metres are checked.
 
 ### 4. Ljóðaháttr (`ljodahattr`)
@@ -127,7 +127,7 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 ### 5. Galdralag (`galdralag`)
 
 - **Period:** Old Norse (Eddic incantation metre).
-- **Structure:** *Ljóðaháttr* extended with one or more additional full lines after a long line (typically seven or nine lines, with the extra full line often echoing the preceding one) (Pettit 2023, p. 3; Finnur Jónsson 1892, pp. 41-42; Frog 2023, p. 19 n. 25).
+- **Structure:** *Ljóðaháttr* extended with one or more additional full lines after a long line (typically seven or nine lines, with the extra full line often echoing the preceding one) (Pettit 2023, p. 3; Finnur Jónsson 1892, pp. 41-42; Frog 2023, p. 19 n. 25). At least one extra full line (three full lines total) is required; without it, the answer is `does_not_fit` with reason code `galdralag_extra_full_line_missing`.
 - **Alliteration and cadence:** Same rules as *ljóðaháttr* on each long line and each full line, including Bugge's rule on full-line endings.
 
 ### 6. Dróttkvætt (`drottkvaett`, `review = "pending"`)
@@ -141,7 +141,9 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 
 ## Line Division, Fragments, and Verdicts
 
-- **Given vs automatic line breaks:** When line breaks are supplied, the checker uses them as given. When no line breaks are supplied, it searches possible divisions within a fixed upper bound on work, returns the best candidate, and marks it `division: chosen_by_wurda`. If multiple divisions are equally good, the result records that fact and how many tied.
+- **Given vs automatic line breaks:** When line breaks are supplied, the checker uses them as given. When no line breaks are supplied, it searches possible divisions within a fixed upper bound on work, enforces every line rule's stress and syllable limits (requiring at least one naturally stressed word per line), returns the best candidate, and marks it `division: chosen_by_wurda`. If multiple divisions are equally good, the result records that fact and how many tied.
+- **Texts longer than one long line:** When Wurda chooses line breaks for `germanic_long_line` and the full text does not fit within one long line (with or without one added full line), the checker searches for the best bounded matching part and reports the remaining unmatched words under `unmatched_text`.
+- **Automatic division safeguard (`division_not_given`):** Metres marked `require_line_breaks_for_fits = true` in their rule file (`germanic_long_line`, `fornyrdislag`, `malahattr`, `ljodahattr`), and any incomplete stanza when line breaks are not given, never answer `fits` from chosen line breaks. Instead, a matching division returns `cannot_tell` with reason code `division_not_given` and still shows the proposed line division.
 - **Fragments:** A text shorter than a full stanza is checked line by line and marked as incomplete (`fragment = true`).
 - **Four verdicts (no single score):**
   - `fits`: all required rules pass (assumptions such as pronoun promotion or `a` : `ǫ` may still be noted).
@@ -170,11 +172,25 @@ Rules intentionally omitted because no opened source confirmed their exact algor
 
 Texts used in `wurda-prosody` tests come from out-of-copyright public-domain editions or openly licensed CC BY sources. Pettit (2023) is licensed **CC BY-NC 4.0**, so it is cited for rules only and its Old Norse poem texts are not copied into the MPL-2.0 repository. Data from Rundata (ODbL) stays out of `wurda-prosody` and lives in `wurda` integration tests where the inscriptions pack is already used.
 
-- **Vǫluspá 3 (p. 1), Hávamál 77 (pp. 51-52), Atlamál 1 (p. 292):** Sophus Bugge (ed.), *Norrœn fornkvæði* (Christiania: P. T. Malling, 1867). Public domain.
+- **Vǫluspá 3 (p. 1), Hávamál 77 (pp. 51-52), Hávamál 149 (p. 62), Atlamál 1 (p. 292):** Sophus Bugge (ed.), *Norrœn fornkvæði* (Christiania: P. T. Malling, 1867). Public domain.
 - **Háttatal 1 (first half):** Eduard Sievers, *Altgermanische Metrik* (Halle: Max Niemeyer, 1893), §60, p. 93. Public domain.
 - **Eggja stone (N KJ101), sections C-1 and C-2:** Edith Marold, "Vers oder nicht Vers?" (*Futhark* 2, 2011 [published 2012]), pp. 92-93. Open access via DiVA.
 - **Karlevi stone (Öl 1):** Heather O'Donoghue, "The Karlevi runestone", *Manuscript and Text Cultures* 2(1) (2023), CC BY-SA 4.0, cross-checked against Sven Söderberg and Erik Brate, *Ölands runinskrifter* (1900-1906, public domain).
 - **Rök stone (Ög 136), Theodoric stanza:** Jackie Nordström, "Rökstenen som visdomsdikt", *Arkiv för nordisk filologi* 138 (2023), pp. 17-18 (delayed open access via Lund University Open Journals; quoting the traditional reading established in Bugge 1910, p. 242 and Brate 1911, pp. 233-236, public domain).
+
+## Chance Control Rates
+
+`tests/chance.rs` runs a deterministic fixed-seed (`SplitMix64`) control suite containing no Rundata text. The Old Norse word pool comes strictly from the public-domain texts listed above, and the Proto-Germanic pool consists of reconstructed lexicon lemmas and common unstressed words. Every metre and mode must keep `fits` at or below 5%, except `germanic_long_line` with given line breaks, whose chance rates are recorded here:
+
+| Metre | Language | Given line breaks (`fits`) | Chosen line breaks (`fits`) |
+| --- | --- | --- | --- |
+| `germanic_long_line` | `gem-pro` | 2+2 words: 17/100 (17%); 3+3 words: 23/100 (23%) | 0/240 (0/60 each for 4, 6, 8, 12 words) |
+| `germanic_long_line` | `non` | 2+2 words: 15/100 (15%); 3+3 words: 27/100 (27%) | 0/100 (0%) |
+| `fornyrdislag` | `non` | 1/100 (shuffled 0/40, random 1/60) | 0/100 (shuffled 0/40, random 0/60) |
+| `malahattr` | `non` | 0/100 (shuffled 0/40, random 0/60) | 0/100 (shuffled 0/40, random 0/60) |
+| `ljodahattr` | `non` | 3/100 (shuffled 3/40, random 0/60) | 0/100 (shuffled 0/40, random 0/60) |
+| `galdralag` | `non` | 0/100 (shuffled 0/40, random 0/60) | 1/100 (shuffled 1/40, random 0/60) |
+| `drottkvaett` | `non` | 0/100 (shuffled 0/40, random 0/60) | 0/100 (shuffled 0/40, random 0/60) |
 
 ## Bibliography
 

@@ -8,6 +8,7 @@ review = "checked"
 stanza_lines = 6
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = true
+require_line_breaks_for_fits = true
 sources = [
   "Finnur Jónsson 1892, p. 10",
   "Sievers 1893, §57, pp. 82-83; §195.1, pp. 232-233",

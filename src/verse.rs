@@ -12,6 +12,8 @@ use crate::model::{
 };
 use crate::prosody::{CompiledLanguageRules, Prosody, first_token_letters, strip_diacritics};
 
+const EARLY_RHYTHM_NOT_JUDGED_DETAIL: &str = "For early runic and Proto-Germanic texts, only alliteration is judged; rhythm and syllable weight were not judged (Marold 2011, p. 86). Alliteration alone does not prove verse, because short texts can alliterate by chance.";
+
 /// Maximum permitted character length across all words in a verse request.
 pub const MAX_VERSE_CHARS: usize = 8_192;
 
@@ -315,7 +317,6 @@ pub struct VerseCheckResult {
 
 #[derive(Debug, Clone)]
 struct Syllable {
-    word_index: usize,
     syllable_in_word: usize,
     nucleus: String,
     coda_raw: String,
@@ -571,8 +572,7 @@ fn evaluate_metre(
                 Assumption {
                     line_index: None,
                     code: "rhythm_not_judged".to_owned(),
-                    detail: "For early runic and Proto-Germanic texts, only alliteration is judged; rhythm and syllable weight were not judged (Marold 2011, p. 86)."
-                        .to_owned(),
+                    detail: EARLY_RHYTHM_NOT_JUDGED_DETAIL.to_owned(),
                 },
             );
         }
@@ -605,8 +605,7 @@ fn evaluate_metre(
                 Assumption {
                     line_index: None,
                     code: "rhythm_not_judged".to_owned(),
-                    detail: "For early runic and Proto-Germanic texts, only alliteration is judged; rhythm and syllable weight were not judged (Marold 2011, p. 86)."
-                        .to_owned(),
+                    detail: EARLY_RHYTHM_NOT_JUDGED_DETAIL.to_owned(),
                 },
             );
         }
@@ -636,8 +635,7 @@ fn evaluate_metre(
             Assumption {
                 line_index: None,
                 code: "rhythm_not_judged".to_owned(),
-                detail: "For early runic and Proto-Germanic texts, only alliteration is judged; rhythm and syllable weight were not judged (Marold 2011, p. 86)."
-                    .to_owned(),
+                detail: EARLY_RHYTHM_NOT_JUDGED_DETAIL.to_owned(),
             },
         );
     }
@@ -659,7 +657,33 @@ fn evaluate_metre(
                 ),
             });
         }
-        best_verdict
+        if matches!(best_verdict, Verdict::Fits | Verdict::Close) {
+            if is_early_allit_only || metre.id == "germanic_long_line" {
+                best_assumptions.push(Assumption {
+                    line_index: None,
+                    code: "division_not_given".to_owned(),
+                    detail: "alliterates if divided like this; add line breaks to check it"
+                        .to_owned(),
+                });
+                Verdict::CannotTell
+            } else if best_fragment || metre.require_line_breaks_for_fits {
+                let detail = if best_fragment {
+                    "Matches as an incomplete stanza if divided like this; add line breaks to check it."
+                } else {
+                    "Matches if divided like this; add line breaks to check it."
+                };
+                best_assumptions.push(Assumption {
+                    line_index: None,
+                    code: "division_not_given".to_owned(),
+                    detail: detail.to_owned(),
+                });
+                Verdict::CannotTell
+            } else {
+                best_verdict
+            }
+        } else {
+            best_verdict
+        }
     };
 
     MetreResult {
@@ -699,13 +723,213 @@ fn choose_best_division(
         return (analyses, assumptions, verdict, fragment, 1, false);
     }
 
+    let prepared_all = prepare_line(lang, words);
+
+    if metre.id == "germanic_long_line" {
+        return choose_long_line_division(lang, metre, words, &prepared_all, is_early_allit_only);
+    }
+
     let mut work_units = 0usize;
     let mut budget_exhausted = false;
     let mut best_rank: Option<DivisionRank> = None;
     let mut best_result: Option<(Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool)> = None;
     let mut equally_good = 0usize;
 
-    let mut consider = |candidate_lines: Vec<Vec<VerseWord>>| {
+    // Precompute word syllable counts and suffix sums once for bounded search + pruning.
+    let word_sylls: Vec<usize> = prepared_all
+        .iter()
+        .map(|pw| pw.syllables.len().max(1))
+        .collect();
+    let mut suffix_sylls = vec![0usize; n + 1];
+    for i in (0..n).rev() {
+        suffix_sylls[i] = suffix_sylls[i + 1] + word_sylls[i];
+    }
+    let max_lines = usize::from(metre.stanza_lines) + 2;
+    let max_branch_sylls = metre
+        .lines
+        .iter()
+        .map(|r| r.max_positions.map_or(9usize, |m| usize::from(m) + 2))
+        .max()
+        .unwrap_or(9);
+
+    let mut breaks = Vec::new();
+    let mut candidates: Vec<Vec<usize>> = Vec::new();
+    search_divisions(
+        lang,
+        metre,
+        &prepared_all,
+        &word_sylls,
+        &suffix_sylls,
+        max_lines,
+        max_branch_sylls,
+        0,
+        &mut breaks,
+        &mut candidates,
+        &mut work_units,
+        &mut budget_exhausted,
+    );
+    let mut prepared_slices: Vec<&[PreparedWord]> = Vec::with_capacity(max_lines);
+    let mut consider_prepared = |slices: &[&[PreparedWord]]| {
+        let (analyses, assumptions, verdict, fragment) =
+            evaluate_prepared_lines(lang, metre, slices, is_early_allit_only);
+        let rank = rank_evaluation(&analyses, &assumptions);
+        match &best_rank {
+            None => {
+                best_rank = Some(rank);
+                best_result = Some((analyses, assumptions, verdict, fragment));
+                equally_good = 1;
+            }
+            Some(prev) if rank < *prev => {
+                best_rank = Some(rank);
+                best_result = Some((analyses, assumptions, verdict, fragment));
+                equally_good = 1;
+            }
+            Some(prev) if rank == *prev => {
+                equally_good += 1;
+            }
+            _ => {}
+        }
+    };
+    if candidates.is_empty() {
+        if !budget_exhausted {
+            consider_prepared(&[&prepared_all]);
+        }
+    } else if !budget_exhausted {
+        for cand_breaks in candidates {
+            prepared_slices.clear();
+            let mut s = 0;
+            for end in cand_breaks {
+                prepared_slices.push(&prepared_all[s..end]);
+                s = end;
+            }
+            consider_prepared(&prepared_slices);
+        }
+    }
+    let _ = words;
+
+    if budget_exhausted {
+        return (Vec::new(), Vec::new(), Verdict::CannotTell, true, 1, true);
+    }
+
+    let (analyses, assumptions, verdict, fragment) = best_result
+        .unwrap_or_else(|| evaluate_lines(lang, metre, &[words.to_vec()], is_early_allit_only));
+    (
+        analyses,
+        assumptions,
+        verdict,
+        fragment,
+        equally_good.max(1),
+        budget_exhausted,
+    )
+}
+
+fn line_fits_chosen_bounds(
+    lang: &CompiledLanguageRules,
+    rule: &MetreLineRule,
+    words: &[PreparedWord],
+) -> bool {
+    if words.is_empty() {
+        return false;
+    }
+    let mut natural_stresses = 0usize;
+    let mut lift_count = 0usize;
+    let mut promotable_count = 0usize;
+    for w in words {
+        if w.base_stressed().0 {
+            natural_stresses += 1;
+            if w.norm.contains('-') {
+                lift_count += w.norm.split('-').filter(|p| !p.is_empty()).count().max(1);
+            } else if w.syllables.len() >= 3 {
+                lift_count += 2;
+            } else {
+                lift_count += 1;
+            }
+        } else if w.is_promotable() {
+            promotable_count += 1;
+        }
+    }
+    let min_s = usize::from(rule.min_stresses);
+    let max_s = usize::from(rule.max_stresses);
+    if natural_stresses == 0 || natural_stresses > max_s || lift_count + promotable_count < min_s {
+        return false;
+    }
+
+    let (raw, min_res, _) = count_line_positions(lang, words, rule.allow_resolution_in_final_lift);
+    let min_p = usize::from(rule.min_positions);
+    if raw < min_p {
+        return false;
+    }
+    if let Some(max_p) = rule.max_positions
+        && min_res > usize::from(max_p)
+    {
+        return false;
+    }
+    true
+}
+
+fn format_unmatched_detail(before: &[VerseWord], after: &[VerseWord]) -> String {
+    let preview = |slice: &[VerseWord]| -> String {
+        let mut parts: Vec<&str> = slice.iter().take(6).map(|w| w.text.as_str()).collect();
+        if slice.len() > 6 {
+            parts.push("...");
+        }
+        parts.join(" ")
+    };
+    let total = before.len() + after.len();
+    match (!before.is_empty(), !after.is_empty()) {
+        (true, true) => format!(
+            "Only part of the text was matched as a long line; {} word(s) before ('{}') and {} word(s) after ('{}') were not matched.",
+            before.len(),
+            preview(before),
+            after.len(),
+            preview(after)
+        ),
+        (true, false) => format!(
+            "Only part of the text was matched as a long line; {total} preceding word(s) ('{}') were not matched.",
+            preview(before)
+        ),
+        (false, true) => format!(
+            "Only part of the text was matched as a long line; {total} remaining word(s) ('{}') were not matched.",
+            preview(after)
+        ),
+        (false, false) => String::new(),
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn choose_long_line_division(
+    lang: &CompiledLanguageRules,
+    metre: &MetreRulesFile,
+    words: &[VerseWord],
+    prepared_all: &[PreparedWord],
+    is_early_allit_only: bool,
+) -> (
+    Vec<LineAnalysis>,
+    Vec<Assumption>,
+    Verdict,
+    bool,
+    usize,
+    bool,
+) {
+    let n = words.len();
+    // Exhaustive split space exceeds MAX_AUTO_DIVISION_STATES above n=90.
+    if n > 90 {
+        return (Vec::new(), Vec::new(), Verdict::CannotTell, true, 1, true);
+    }
+    let on_rule = &metre.lines[0];
+    let off_rule = &metre.lines[1];
+    let max_pos_on = on_rule.max_positions.map_or(usize::MAX, usize::from);
+    let max_pos_off = off_rule.max_positions.map_or(usize::MAX, usize::from);
+    let max_stress_on = usize::from(on_rule.max_stresses);
+    let max_stress_off = usize::from(off_rule.max_stresses);
+
+    let mut work_units = 0usize;
+    let mut budget_exhausted = false;
+    let mut best_rank: Option<DivisionRank> = None;
+    let mut best_result: Option<(Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool)> = None;
+    let mut equally_good = 0usize;
+
+    let mut consider_pass1 = |candidate_lines: Vec<Vec<VerseWord>>| {
         let (analyses, assumptions, verdict, fragment) =
             evaluate_lines(lang, metre, &candidate_lines, is_early_allit_only);
         let rank = rank_evaluation(&analyses, &assumptions);
@@ -727,80 +951,43 @@ fn choose_best_division(
         }
     };
 
-    if metre.id == "germanic_long_line" {
-        // Exhaustive 3-line split space (n*(n-1)/2) exceeds MAX_AUTO_DIVISION_STATES above n=90.
-        if n > 90 {
+    // Pass 1: full-text coverage within bounded half-line limits.
+    for i in 1..n {
+        if !line_fits_chosen_bounds(lang, on_rule, &prepared_all[..i])
+            || !line_fits_chosen_bounds(lang, off_rule, &prepared_all[i..])
+        {
+            continue;
+        }
+        work_units += 1;
+        if work_units > MAX_AUTO_DIVISION_STATES {
             budget_exhausted = true;
-        } else {
-            let prepared_all = prepare_line(lang, words);
-            for i in 1..n {
+            break;
+        }
+        consider_pass1(vec![words[..i].to_vec(), words[i..].to_vec()]);
+    }
+    if !budget_exhausted && n >= 4 {
+        'outer: for i in 1..(n - 1) {
+            if !line_fits_chosen_bounds(lang, on_rule, &prepared_all[..i]) {
+                continue;
+            }
+            for j in (i + 1)..n {
+                if n - j < 2
+                    || !line_fits_chosen_bounds(lang, off_rule, &prepared_all[i..j])
+                    || !line_fits_chosen_bounds(lang, on_rule, &prepared_all[j..])
+                    || !has_internal_alliteration(&prepared_all[j..])
+                {
+                    continue;
+                }
                 work_units += 1;
                 if work_units > MAX_AUTO_DIVISION_STATES {
                     budget_exhausted = true;
-                    break;
+                    break 'outer;
                 }
-                consider(vec![words[..i].to_vec(), words[i..].to_vec()]);
-            }
-            if !budget_exhausted && n >= 4 {
-                'outer: for i in 1..(n - 1) {
-                    for j in (i + 1)..n {
-                        work_units += 1;
-                        if work_units > MAX_AUTO_DIVISION_STATES {
-                            budget_exhausted = true;
-                            break 'outer;
-                        }
-                        // Only consider a 3rd line if it has at least 2 words and self-alliterates.
-                        if n - j >= 2 && has_internal_alliteration(&prepared_all[j..]) {
-                            consider(vec![
-                                words[..i].to_vec(),
-                                words[i..j].to_vec(),
-                                words[j..].to_vec(),
-                            ]);
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        // Precompute word syllable counts and suffix sums once for bounded search + pruning.
-        let word_sylls: Vec<usize> = words
-            .iter()
-            .map(|w| count_word_syllables(lang, &w.text))
-            .collect();
-        let mut suffix_sylls = vec![0usize; n + 1];
-        for i in (0..n).rev() {
-            suffix_sylls[i] = suffix_sylls[i + 1] + word_sylls[i];
-        }
-        let max_lines = usize::from(metre.stanza_lines) + 2;
-        let max_branch_sylls = metre
-            .lines
-            .iter()
-            .map(|r| r.max_positions.map_or(9usize, |m| usize::from(m) + 2))
-            .max()
-            .unwrap_or(9);
-
-        let mut breaks = Vec::new();
-        let mut candidates: Vec<Vec<Vec<VerseWord>>> = Vec::new();
-        search_divisions(
-            metre,
-            words,
-            &word_sylls,
-            &suffix_sylls,
-            max_lines,
-            max_branch_sylls,
-            0,
-            &mut breaks,
-            &mut candidates,
-            &mut work_units,
-            &mut budget_exhausted,
-        );
-        if candidates.is_empty() {
-            if !budget_exhausted {
-                consider(vec![words.to_vec()]);
-            }
-        } else if !budget_exhausted {
-            for cand in candidates {
-                consider(cand);
+                consider_pass1(vec![
+                    words[..i].to_vec(),
+                    words[i..j].to_vec(),
+                    words[j..].to_vec(),
+                ]);
             }
         }
     }
@@ -809,29 +996,220 @@ fn choose_best_division(
         return (Vec::new(), Vec::new(), Verdict::CannotTell, true, 1, true);
     }
 
-    let (analyses, assumptions, verdict, fragment) = best_result
-        .unwrap_or_else(|| evaluate_lines(lang, metre, &[words.to_vec()], is_early_allit_only));
-    (
-        analyses,
-        assumptions,
-        verdict,
-        fragment,
-        equally_good.max(1),
-        budget_exhausted,
-    )
+    if let Some(ref rank) = best_rank
+        && rank.miss_count == 0
+        && let Some((analyses, assumptions, verdict, fragment)) = best_result
+    {
+        return (
+            analyses,
+            assumptions,
+            verdict,
+            fragment,
+            equally_good.max(1),
+            false,
+        );
+    }
+
+    // Pass 2: partial-span search for texts longer than one long line (or with unmatched edges).
+    #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+    struct PartialRank {
+        promoted_count: usize,
+        negative_matched_staves: isize,
+        negative_covered_words: isize,
+        start_index: usize,
+    }
+
+    let mut best_partial_rank: Option<PartialRank> = None;
+    let mut best_partial: Option<(
+        usize,
+        usize,
+        Vec<LineAnalysis>,
+        Vec<Assumption>,
+        Verdict,
+        bool,
+    )> = None;
+    let mut partial_ties = 0usize;
+
+    let mut record_partial = |start: usize,
+                              end: usize,
+                              analyses: Vec<LineAnalysis>,
+                              assumptions: Vec<Assumption>,
+                              verdict: Verdict,
+                              fragment: bool| {
+        let promoted_count = analyses
+            .iter()
+            .flat_map(|l| l.staves.iter())
+            .filter(|s| s.promoted)
+            .count();
+        let matched_staves: usize = analyses.iter().map(|l| l.staves.len()).sum();
+        let covered_words = end - start;
+        let p_rank = PartialRank {
+            promoted_count,
+            negative_matched_staves: -(matched_staves as isize),
+            negative_covered_words: -(covered_words as isize),
+            start_index: start,
+        };
+        match &best_partial_rank {
+            None => {
+                best_partial_rank = Some(p_rank);
+                best_partial = Some((start, end, analyses, assumptions, verdict, fragment));
+                partial_ties = 1;
+            }
+            Some(prev) if p_rank < *prev => {
+                best_partial_rank = Some(p_rank);
+                best_partial = Some((start, end, analyses, assumptions, verdict, fragment));
+                partial_ties = 1;
+            }
+            Some(prev) if p_rank == *prev => {
+                partial_ties += 1;
+            }
+            _ => {}
+        }
+    };
+
+    'span: for start in 0..n {
+        for mid in (start + 1)..n {
+            let on_slice = &prepared_all[start..mid];
+            let on_nat = on_slice.iter().filter(|w| w.base_stressed().0).count();
+            let (_, on_res, _) =
+                count_line_positions(lang, on_slice, on_rule.allow_resolution_in_final_lift);
+            if on_nat > max_stress_on || on_res > max_pos_on {
+                break;
+            }
+            if !line_fits_chosen_bounds(lang, on_rule, on_slice) {
+                continue;
+            }
+            for end in (mid + 1)..=n {
+                let off_slice = &prepared_all[mid..end];
+                let off_nat = off_slice.iter().filter(|w| w.base_stressed().0).count();
+                let (_, off_res, _) =
+                    count_line_positions(lang, off_slice, off_rule.allow_resolution_in_final_lift);
+                if off_nat > max_stress_off || off_res > max_pos_off {
+                    break;
+                }
+                if !line_fits_chosen_bounds(lang, off_rule, off_slice) {
+                    continue;
+                }
+                if start == 0 && end == n {
+                    continue;
+                }
+                work_units += 1;
+                if work_units > MAX_AUTO_DIVISION_STATES {
+                    budget_exhausted = true;
+                    break 'span;
+                }
+                let two_lines = vec![words[start..mid].to_vec(), words[mid..end].to_vec()];
+                let (analyses, assumptions, verdict, fragment) =
+                    evaluate_lines(lang, metre, &two_lines, is_early_allit_only);
+                let rank = rank_evaluation(&analyses, &assumptions);
+                if rank.miss_count != 0 {
+                    continue;
+                }
+                record_partial(start, end, analyses, assumptions, verdict, fragment);
+
+                // Optionally extend with a self-alliterating full line.
+                if end + 2 <= n {
+                    for k in (end + 2)..=n {
+                        let full_slice = &prepared_all[end..k];
+                        let full_nat = full_slice.iter().filter(|w| w.base_stressed().0).count();
+                        let (_, full_res, _) = count_line_positions(
+                            lang,
+                            full_slice,
+                            on_rule.allow_resolution_in_final_lift,
+                        );
+                        if full_nat > max_stress_on || full_res > max_pos_on {
+                            break;
+                        }
+                        if !line_fits_chosen_bounds(lang, on_rule, full_slice)
+                            || !has_internal_alliteration(full_slice)
+                        {
+                            continue;
+                        }
+                        work_units += 1;
+                        if work_units > MAX_AUTO_DIVISION_STATES {
+                            budget_exhausted = true;
+                            break 'span;
+                        }
+                        let three_lines = vec![
+                            words[start..mid].to_vec(),
+                            words[mid..end].to_vec(),
+                            words[end..k].to_vec(),
+                        ];
+                        let (a3, ass3, v3, f3) =
+                            evaluate_lines(lang, metre, &three_lines, is_early_allit_only);
+                        let r3 = rank_evaluation(&a3, &ass3);
+                        if r3.miss_count == 0 {
+                            record_partial(start, k, a3, ass3, v3, f3);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some((start, end, analyses, mut assumptions, verdict, fragment)) = best_partial {
+        if start > 0 || end < n {
+            assumptions.push(Assumption {
+                line_index: None,
+                code: "unmatched_text".to_owned(),
+                detail: format_unmatched_detail(&words[..start], &words[end..]),
+            });
+        }
+        return (
+            analyses,
+            assumptions,
+            verdict,
+            fragment,
+            partial_ties.max(1),
+            false,
+        );
+    }
+
+    if budget_exhausted {
+        return (Vec::new(), Vec::new(), Verdict::CannotTell, true, 1, true);
+    }
+
+    if let Some((analyses, assumptions, verdict, fragment)) = best_result {
+        return (
+            analyses,
+            assumptions,
+            verdict,
+            fragment,
+            equally_good.max(1),
+            false,
+        );
+    }
+
+    // Bounded fallback when neither Pass 1 nor Pass 2 produced a valid division (never Fits).
+    let (analyses, mut assumptions, verdict, fragment) =
+        evaluate_lines(lang, metre, &[words.to_vec()], is_early_allit_only);
+    let fallback_verdict = if verdict == Verdict::Fits || verdict == Verdict::Close {
+        Verdict::DoesNotFit
+    } else {
+        verdict
+    };
+    if n > 1 && !assumptions.iter().any(|a| a.code == "unmatched_text") {
+        assumptions.push(Assumption {
+            line_index: None,
+            code: "no_valid_division".to_owned(),
+            detail: "Could not divide the text into half-lines within the metre limits.".to_owned(),
+        });
+    }
+    (analyses, assumptions, fallback_verdict, fragment, 1, false)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn search_divisions(
+    lang: &CompiledLanguageRules,
     metre: &MetreRulesFile,
-    words: &[VerseWord],
+    prepared_all: &[PreparedWord],
     word_sylls: &[usize],
     suffix_sylls: &[usize],
     max_lines: usize,
     max_branch_sylls: usize,
     start: usize,
     breaks: &mut Vec<usize>,
-    candidates: &mut Vec<Vec<Vec<VerseWord>>>,
+    candidates: &mut Vec<Vec<usize>>,
     work_units: &mut usize,
     budget_exhausted: &mut bool,
 ) {
@@ -840,14 +1218,8 @@ fn search_divisions(
         *budget_exhausted = true;
         return;
     }
-    if start == words.len() {
-        let mut current = Vec::with_capacity(breaks.len());
-        let mut s = 0;
-        for &end in breaks.iter() {
-            current.push(words[s..end].to_vec());
-            s = end;
-        }
-        candidates.push(current);
+    if start == prepared_all.len() {
+        candidates.push(breaks.clone());
         return;
     }
     if breaks.len() >= max_lines {
@@ -870,11 +1242,13 @@ fn search_divisions(
         if raw_acc > max_pos + 2 {
             break;
         }
-        if raw_acc + 1 >= min_pos {
+        if raw_acc + 1 >= min_pos && line_fits_chosen_bounds(lang, rule, &prepared_all[start..end])
+        {
             breaks.push(end);
             search_divisions(
+                lang,
                 metre,
-                words,
+                prepared_all,
                 word_sylls,
                 suffix_sylls,
                 max_lines,
@@ -931,6 +1305,15 @@ fn rank_evaluation(analyses: &[LineAnalysis], assumptions: &[Assumption]) -> Div
         }
     }
 
+    for a in assumptions {
+        if matches!(
+            a.code.as_str(),
+            "galdralag_extra_full_line_missing" | "stanza_rhythm_mismatch"
+        ) {
+            miss_count += 1;
+        }
+    }
+
     DivisionRank {
         miss_count,
         close_count,
@@ -950,19 +1333,29 @@ fn evaluate_lines(
     raw_lines: &[Vec<VerseWord>],
     is_early_allit_only: bool,
 ) -> (Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool) {
-    let mut assumptions = Vec::new();
-    let mut analyses = Vec::with_capacity(raw_lines.len());
     let prepared: Vec<Vec<PreparedWord>> =
         raw_lines.iter().map(|l| prepare_line(lang, l)).collect();
+    let slices: Vec<&[PreparedWord]> = prepared.iter().map(Vec::as_slice).collect();
+    evaluate_prepared_lines(lang, metre, &slices, is_early_allit_only)
+}
 
-    let fragment = raw_lines.len() < usize::from(metre.stanza_lines);
+fn evaluate_prepared_lines(
+    lang: &CompiledLanguageRules,
+    metre: &MetreRulesFile,
+    prepared: &[&[PreparedWord]],
+    is_early_allit_only: bool,
+) -> (Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool) {
+    let mut assumptions = Vec::new();
+    let mut analyses = Vec::with_capacity(prepared.len());
+
+    let fragment = prepared.len() < usize::from(metre.stanza_lines);
     if fragment {
         assumptions.push(Assumption {
             line_index: None,
             code: "incomplete_stanza".to_owned(),
             detail: format!(
                 "Input has {} line(s); a complete {} stanza normally has {} line(s).",
-                raw_lines.len(),
+                prepared.len(),
                 metre.name,
                 metre.stanza_lines
             ),
@@ -970,20 +1363,20 @@ fn evaluate_lines(
     }
 
     // Assign roles to lines (supporting galdralag extra full lines).
-    let roles = assign_line_roles(metre, raw_lines.len());
+    let roles = assign_line_roles(metre, prepared.len());
     let mut hard_miss_count = 0usize;
     let mut near_position_miss_count = 0usize;
     let mut has_any_unknown_only = true;
     let mut has_odd_close_rhyme = false;
 
     let mut line_idx = 0usize;
-    while line_idx < raw_lines.len() {
+    while line_idx < prepared.len() {
         let (rule_idx, role) = roles[line_idx];
         let rule = &metre.lines[rule_idx];
 
         // If this is an on_verse followed by an off_verse, check the pair together for alliteration.
         if role == LineRole::OnVerse
-            && line_idx + 1 < raw_lines.len()
+            && line_idx + 1 < prepared.len()
             && roles[line_idx + 1].1 == LineRole::OffVerse
         {
             let off_rule = &metre.lines[roles[line_idx + 1].0];
@@ -992,8 +1385,8 @@ fn evaluate_lines(
                 line_idx,
                 rule,
                 off_rule,
-                &prepared[line_idx],
-                &prepared[line_idx + 1],
+                prepared[line_idx],
+                prepared[line_idx + 1],
                 is_early_allit_only,
             );
             assumptions.append(&mut pair_assumptions);
@@ -1003,7 +1396,7 @@ fn evaluate_lines(
                 lang,
                 line_idx,
                 rule,
-                &prepared[line_idx],
+                prepared[line_idx],
                 is_early_allit_only,
                 &mut on_a,
                 &mut assumptions,
@@ -1013,7 +1406,7 @@ fn evaluate_lines(
                 lang,
                 line_idx + 1,
                 off_rule,
-                &prepared[line_idx + 1],
+                prepared[line_idx + 1],
                 is_early_allit_only,
                 &mut off_a,
                 &mut assumptions,
@@ -1051,7 +1444,7 @@ fn evaluate_lines(
                 line_idx,
                 effective_role,
                 rule,
-                &prepared[line_idx],
+                prepared[line_idx],
                 is_early_allit_only,
                 &mut assumptions,
                 &mut has_odd_close_rhyme,
@@ -1076,7 +1469,7 @@ fn evaluate_lines(
     }
 
     // Check stanza-level rule for galdralag: must contain at least one extra full line beyond ljodahattr.
-    if metre.allow_extra_full_lines && !fragment {
+    if metre.allow_extra_full_lines {
         let full_line_count = analyses
             .iter()
             .filter(|a| a.role == LineRole::FullLine)
@@ -1087,7 +1480,7 @@ fn evaluate_lines(
                 line_index: None,
                 code: "galdralag_extra_full_line_missing".to_owned(),
                 detail:
-                    "Galdralag expects at least one extra full line beyond standard ljóðaháttr."
+                    "Galdralag requires at least one extra full line beyond standard ljóðaháttr."
                         .to_owned(),
             });
         }
@@ -1150,7 +1543,7 @@ fn evaluate_lines(
         Verdict::CannotTell
     } else if hard_miss_count > 0 || near_position_miss_count >= 2 {
         Verdict::DoesNotFit
-    } else if (near_position_miss_count == 1 && raw_lines.len() >= 2) || has_odd_close_rhyme {
+    } else if (near_position_miss_count == 1 && prepared.len() >= 2) || has_odd_close_rhyme {
         Verdict::Close
     } else {
         Verdict::Fits
@@ -1223,10 +1616,13 @@ fn evaluate_pair(
         }
         if allow_promoted {
             // Check promotable words before the first stressed word (e.g. `sú` in Atlamál 1, `hann` in Háttatal 1).
-            let limit = off_stress.first().copied().unwrap_or(off_words.len());
-            for (idx, w) in off_words.iter().enumerate().take(limit) {
-                if w.is_promotable() && w.stave.is_some() {
-                    off_cands.push((idx, true));
+            // Never promote a pronoun or particle to form a half-line with no naturally stressed word.
+            if !off_stress.is_empty() {
+                let limit = off_stress[0];
+                for (idx, w) in off_words.iter().enumerate().take(limit) {
+                    if w.is_promotable() && w.stave.is_some() {
+                        off_cands.push((idx, true));
+                    }
                 }
             }
             if !off_rule.head_stave_first_stress {
@@ -1256,7 +1652,10 @@ fn evaluate_pair(
                     on_matches.push((on_idx, false));
                 }
             }
-            if allow_promoted && on_matches.len() < usize::from(on_rule.min_staves) {
+            if allow_promoted
+                && !on_stress.is_empty()
+                && on_matches.len() < usize::from(on_rule.min_staves)
+            {
                 for (on_idx, w) in on_words.iter().enumerate() {
                     if !on_stress.contains(&on_idx)
                         && w.is_promotable()
@@ -1509,6 +1908,9 @@ fn evaluate_single_line(
         // (Sievers 1893, §§27-28, pp. 45-46; e.g. Kjølevik `magu minino`).
         let mut found: Option<Vec<(usize, String, bool)>> = None;
         for allow_promoted in [false, true] {
+            if allow_promoted && stress.is_empty() {
+                continue;
+            }
             let candidates: Vec<(usize, bool)> = (0..words.len())
                 .filter_map(|wi| {
                     if stress.contains(&wi) {
@@ -1875,7 +2277,7 @@ fn check_line_rhythm_rhyme_cadence(
 
 fn prepare_line(lang: &CompiledLanguageRules, words: &[VerseWord]) -> Vec<PreparedWord> {
     let mut out = Vec::with_capacity(words.len());
-    for (idx, w) in words.iter().enumerate() {
+    for w in words {
         let cleaned = clean_word_text(&w.text);
         let norm = normalise_word(lang, &cleaned);
         let unstressed_group = lang.unstressed_word_map.get(&norm).cloned();
@@ -1895,7 +2297,7 @@ fn prepare_line(lang: &CompiledLanguageRules, words: &[VerseWord]) -> Vec<Prepar
         } else {
             unstressed_group.is_none()
         };
-        let syllables = extract_word_syllables(lang, idx, &norm, is_word_stressed);
+        let syllables = extract_word_syllables(lang, &norm, is_word_stressed);
         let ends_heavy_trochee = syllables.len() == 2 && syllables[0].is_long;
         out.push(PreparedWord {
             text: w.text.clone(),
@@ -2018,10 +2420,10 @@ fn find_best_line_rhyme(
     rule: LineRhymeRule,
     require_penultimate: bool,
 ) -> (Option<RhymePair>, Option<String>) {
-    let mut all_sylls: Vec<&Syllable> = Vec::new();
-    for w in words {
+    let mut all_sylls: Vec<(usize, &Syllable)> = Vec::new();
+    for (wi, w) in words.iter().enumerate() {
         for s in &w.syllables {
-            all_sylls.push(s);
+            all_sylls.push((wi, s));
         }
     }
     if all_sylls.len() < 2 {
@@ -2030,9 +2432,9 @@ fn find_best_line_rhyme(
     let penult_idx = all_sylls.len() - 2;
 
     let mut best: Option<(bool, bool, RhymePair, Option<String>)> = None;
-    for (ai, sa) in all_sylls.iter().enumerate() {
-        for (bi, sb) in all_sylls.iter().enumerate().skip(ai + 1) {
-            if sa.word_index == sb.word_index {
+    for (ai, &(wa, sa)) in all_sylls.iter().enumerate() {
+        for (bi, &(wb, sb)) in all_sylls.iter().enumerate().skip(ai + 1) {
+            if wa == wb {
                 continue;
             }
             let Some((kind, eq_note)) = compare_verse_rhyme(lang, sa, sb) else {
@@ -2054,12 +2456,12 @@ fn find_best_line_rhyme(
             let exact_vowel = eq_note.is_none();
             let pair = RhymePair {
                 kind,
-                first_word_index: sa.word_index,
-                first_word: words[sa.word_index].text.clone(),
+                first_word_index: wa,
+                first_word: words[wa].text.clone(),
                 first_syllable: sa.syllable_in_word,
                 first_segment: format!("{}{}", sa.nucleus, sa.coda_raw),
-                second_word_index: sb.word_index,
-                second_word: words[sb.word_index].text.clone(),
+                second_word_index: wb,
+                second_word: words[wb].text.clone(),
                 second_syllable: sb.syllable_in_word,
                 second_segment: format!("{}{}", sb.nucleus, sb.coda_raw),
                 second_is_penultimate: is_penult,
@@ -2224,7 +2626,6 @@ fn extract_verse_stave(lang: &CompiledLanguageRules, norm: &str) -> Option<Stave
 
 fn extract_word_syllables(
     lang: &CompiledLanguageRules,
-    word_index: usize,
     norm: &str,
     is_word_stressed: bool,
 ) -> Vec<Syllable> {
@@ -2259,7 +2660,6 @@ fn extract_word_syllables(
                     || lang.long_vowels.contains(&nucleus)
                     || coda_raw.chars().count() >= 2;
                 out.push(Syllable {
-                    word_index,
                     syllable_in_word: syll_idx,
                     nucleus,
                     coda_raw,
@@ -2276,12 +2676,6 @@ fn extract_word_syllables(
     }
 
     out
-}
-
-fn count_word_syllables(lang: &CompiledLanguageRules, text: &str) -> usize {
-    let cleaned = clean_word_text(text);
-    let norm = normalise_word(lang, &cleaned);
-    extract_word_syllables(lang, 0, &norm, true).len().max(1)
 }
 
 fn has_internal_alliteration(words: &[PreparedWord]) -> bool {

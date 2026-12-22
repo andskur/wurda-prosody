@@ -68,6 +68,9 @@
     "judge_rhythm_in_early_languages": {
       "type": "boolean"
     },
+    "require_line_breaks_for_fits": {
+      "type": "boolean"
+    },
     "group_with": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"

@@ -8,6 +8,7 @@ review = "checked"
 stanza_lines = 2
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = false
+require_line_breaks_for_fits = true
 sources = [
   "Sievers 1893, §18.1, p. 36",
   "Marold 2011, pp. 74-75, 86",
