@@ -5,10 +5,10 @@
 //! All multi-byte header integers use little-endian byte order:
 //!
 //! - `0..8`: magic bytes (`b"WURDAPP\0"`)
-//! - `8..10`: `format_major` (`u16` LE, currently `1`)
+//! - `8..10`: `format_major` (`u16` LE, currently `2`)
 //! - `10..12`: `format_minor` (`u16` LE, currently `0`)
 //! - `12..14`: `content_version_len` (`u16` LE, `1..=64`)
-//! - `14..(14 + len)`: `content_version` (UTF-8 date-plus-counter, e.g. `2026.12.1`)
+//! - `14..(14 + len)`: `content_version` (UTF-8 date-plus-counter, e.g. `2026.12.3`)
 //! - next 32 bytes: `payload_sha256` (SHA-256 digest of raw `payload` bytes)
 //! - next 4 bytes: `payload_len` (`u32` LE, capped at [`MAX_RULE_PACK_PAYLOAD_BYTES`])
 //! - remaining `payload_len` bytes: `postcard`-encoded [`RulePackPayload`]
@@ -19,15 +19,17 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::is_nfc;
 
 use crate::error::ProsodyError;
-use crate::model::{DATA_FORMAT_VERSION, LanguageRulesFile, RulePackPayload};
+use crate::model::{
+    DATA_FORMAT_VERSION, LanguageRulesFile, MetreRulesFile, ReviewStatus, RulePackPayload,
+};
 
 /// Magic bytes identifying a Wurda Prosody rule pack.
 pub const RULE_PACK_MAGIC: &[u8; 8] = b"WURDAPP\0";
 
 /// Current supported binary rule pack major version.
-pub const RULE_PACK_FORMAT_MAJOR: u16 = 1;
+pub const RULE_PACK_FORMAT_MAJOR: u16 = 2;
 
-/// Current binary rule pack minor version.
+/// Current supported binary rule pack minor version.
 pub const RULE_PACK_FORMAT_MINOR: u16 = 0;
 
 /// Maximum allowed byte length of `content_version`.
@@ -205,14 +207,26 @@ pub(crate) fn validate_payload(payload: &RulePackPayload) -> Result<(), (String,
             "rule pack must contain at least one language".to_owned(),
         ));
     }
-    let mut seen = BTreeSet::new();
+    let mut seen_langs = BTreeSet::new();
     for (idx, lang) in payload.languages.iter().enumerate() {
         validate_language(lang)
             .map_err(|(field, msg)| (format!("languages[{idx}].{field}"), msg))?;
-        if !seen.insert(lang.language.as_str()) {
+        if !seen_langs.insert(lang.language.as_str()) {
             return Err((
                 format!("languages[{idx}].language"),
                 format!("duplicate language '{}'", lang.language),
+            ));
+        }
+    }
+
+    let mut seen_metres = BTreeSet::new();
+    for (idx, metre) in payload.metres.iter().enumerate() {
+        validate_metre(metre, &seen_langs)
+            .map_err(|(field, msg)| (format!("metres[{idx}].{field}"), msg))?;
+        if !seen_metres.insert(metre.id.as_str()) {
+            return Err((
+                format!("metres[{idx}].id"),
+                format!("duplicate metre '{}'", metre.id),
             ));
         }
     }
@@ -258,16 +272,20 @@ pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String,
     }
     let mut vowel_set = BTreeSet::new();
     for (idx, v) in lang.vowels.iter().enumerate() {
-        if v.len() != 1 || !v.bytes().all(|b| b.is_ascii_lowercase()) {
+        if v.chars().count() != 1
+            || !is_nfc(v)
+            || !v.chars().all(|c| c.is_alphabetic() && !c.is_uppercase())
+        {
             return Err((
                 format!("vowels[{idx}]"),
-                format!("vowel '{v}' must be a single lowercase ASCII letter"),
+                format!("vowel '{v}' must be a single lowercase NFC alphabetic letter"),
             ));
         }
         if !vowel_set.insert(v.as_str()) {
             return Err((format!("vowels[{idx}]"), format!("duplicate vowel '{v}'")));
         }
     }
+    validate_unique_strings("long_vowels", &lang.long_vowels, 1, true)?;
     validate_unique_strings("diphthongs", &lang.diphthongs, 2, false)?;
     for (idx, d) in lang.diphthongs.iter().enumerate() {
         if !d.chars().all(|c| {
@@ -353,6 +371,198 @@ pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String,
     validate_unique_strings("verb_prefixes", &lang.verb_prefixes, 1, true)?;
     validate_unique_strings("other_prefixes", &lang.other_prefixes, 1, true)?;
     validate_unique_strings("norse_lost_initial", &lang.norse_lost_initial, 1, true)?;
+    validate_unique_strings(
+        "vowel_alliterating_glides",
+        &lang.vowel_alliterating_glides,
+        1,
+        true,
+    )?;
+    validate_unique_strings(
+        "rhyme_ignored_suffix_consonants",
+        &lang.rhyme_ignored_suffix_consonants,
+        1,
+        true,
+    )?;
+    validate_unique_strings("rhyme_ignored_glides", &lang.rhyme_ignored_glides, 1, true)?;
+    for (idx, eq) in lang.rhyme_vowel_equivalences.iter().enumerate() {
+        if eq.vowels.len() < 2 {
+            return Err((
+                format!("rhyme_vowel_equivalences[{idx}].vowels"),
+                "equivalence group must list at least two vowels".to_owned(),
+            ));
+        }
+        validate_unique_strings(
+            &format!("rhyme_vowel_equivalences[{idx}].vowels"),
+            &eq.vowels,
+            1,
+            true,
+        )?;
+        if eq.source.trim().is_empty() {
+            return Err((
+                format!("rhyme_vowel_equivalences[{idx}].source"),
+                "source citation must not be empty".to_owned(),
+            ));
+        }
+        if eq.note.trim().is_empty() {
+            return Err((
+                format!("rhyme_vowel_equivalences[{idx}].note"),
+                "assumption note must not be empty".to_owned(),
+            ));
+        }
+    }
+    for (idx, group) in lang.unstressed_word_groups.iter().enumerate() {
+        if group.group.trim().is_empty() {
+            return Err((
+                format!("unstressed_word_groups[{idx}].group"),
+                "group name must not be empty".to_owned(),
+            ));
+        }
+        if group.source.trim().is_empty() {
+            return Err((
+                format!("unstressed_word_groups[{idx}].source"),
+                "source citation must not be empty".to_owned(),
+            ));
+        }
+        if group.words.is_empty() {
+            return Err((
+                format!("unstressed_word_groups[{idx}].words"),
+                "words list must not be empty".to_owned(),
+            ));
+        }
+        validate_unique_strings(
+            &format!("unstressed_word_groups[{idx}].words"),
+            &group.words,
+            1,
+            true,
+        )?;
+    }
+    for (idx, rule) in lang.merged_words.iter().enumerate() {
+        if rule.forms.len() != 2 || rule.forms.iter().any(|f| f.trim().is_empty()) {
+            return Err((
+                format!("merged_words[{idx}].forms"),
+                "merged_words entry must have exactly two non-empty forms".to_owned(),
+            ));
+        }
+        if rule.merged.trim().is_empty() {
+            return Err((
+                format!("merged_words[{idx}].merged"),
+                "merged form must not be empty".to_owned(),
+            ));
+        }
+        if rule.source.trim().is_empty() {
+            return Err((
+                format!("merged_words[{idx}].source"),
+                "source citation must not be empty".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_metre(
+    metre: &MetreRulesFile,
+    known_langs: &BTreeSet<&str>,
+) -> Result<(), (String, String)> {
+    if metre.format_version != DATA_FORMAT_VERSION {
+        return Err((
+            "format_version".to_owned(),
+            format!(
+                "expected format_version {DATA_FORMAT_VERSION}, got {}",
+                metre.format_version
+            ),
+        ));
+    }
+    if !is_valid_metre_id(&metre.id) {
+        return Err((
+            "id".to_owned(),
+            format!("metre id '{}' must match ^[a-z][a-z0-9_]*$", metre.id),
+        ));
+    }
+    if metre.name.trim().is_empty() {
+        return Err(("name".to_owned(), "metre name must not be empty".to_owned()));
+    }
+    if metre.description.trim().is_empty() {
+        return Err((
+            "description".to_owned(),
+            "metre description must not be empty".to_owned(),
+        ));
+    }
+    if metre.native_languages.is_empty() {
+        return Err((
+            "native_languages".to_owned(),
+            "native_languages must not be empty".to_owned(),
+        ));
+    }
+    let mut seen_native = BTreeSet::new();
+    for (idx, lang) in metre.native_languages.iter().enumerate() {
+        if !seen_native.insert(lang.as_str()) {
+            return Err((
+                format!("native_languages[{idx}]"),
+                format!("duplicate native language '{lang}'"),
+            ));
+        }
+        if !known_langs.contains(lang.as_str()) {
+            return Err((
+                format!("native_languages[{idx}]"),
+                format!("unknown native language '{lang}'"),
+            ));
+        }
+    }
+    if metre.review == ReviewStatus::Pending
+        && metre
+            .review_note
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+    {
+        return Err((
+            "review_note".to_owned(),
+            "pending review status requires a non-empty review_note".to_owned(),
+        ));
+    }
+    if !(1..=32).contains(&metre.stanza_lines) {
+        return Err((
+            "stanza_lines".to_owned(),
+            format!("stanza_lines must be in 1..=32, got {}", metre.stanza_lines),
+        ));
+    }
+    if metre.lines.is_empty() {
+        return Err((
+            "lines".to_owned(),
+            "metre must declare at least one line rule".to_owned(),
+        ));
+    }
+    for (idx, line) in metre.lines.iter().enumerate() {
+        if line.min_stresses == 0 || line.min_stresses > line.max_stresses {
+            return Err((
+                format!("lines[{idx}].min_stresses"),
+                "min_stresses must be >= 1 and <= max_stresses".to_owned(),
+            ));
+        }
+        if line.min_positions == 0 || line.min_positions > line.max_positions {
+            return Err((
+                format!("lines[{idx}].min_positions"),
+                "min_positions must be >= 1 and <= max_positions".to_owned(),
+            ));
+        }
+        if line.min_staves == 0 || line.min_staves > line.max_staves {
+            return Err((
+                format!("lines[{idx}].min_staves"),
+                "min_staves must be >= 1 and <= max_staves".to_owned(),
+            ));
+        }
+        if line.rhythm_source.trim().is_empty() || line.stave_source.trim().is_empty() {
+            return Err((
+                format!("lines[{idx}]"),
+                "rhythm_source and stave_source must not be empty".to_owned(),
+            ));
+        }
+    }
+    if metre.sources.is_empty() || metre.sources.iter().any(|s| s.trim().is_empty()) {
+        return Err((
+            "sources".to_owned(),
+            "metre must declare at least one non-empty source".to_owned(),
+        ));
+    }
     Ok(())
 }
 
@@ -388,6 +598,15 @@ fn validate_unique_strings(
 
 fn is_lowercase(s: &str) -> bool {
     s.chars().all(|c| !c.is_uppercase())
+}
+
+fn is_valid_metre_id(id: &str) -> bool {
+    let mut chars = id.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 pub(crate) fn is_valid_language_code(code: &str) -> bool {

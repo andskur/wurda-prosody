@@ -6,7 +6,9 @@ use std::sync::OnceLock;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::error::ProsodyError;
-use crate::model::{LanguageRulesFile, ProsodyOptions, RhymeKind, Rime, Stave, Stressed};
+use crate::model::{
+    LanguageRulesFile, MetreRulesFile, ProsodyOptions, RhymeKind, Rime, Stave, Stressed,
+};
 use crate::rulepack::decode_rule_pack;
 
 /// Built-in compiled `WURDAPP\0` prosody rule pack bytes.
@@ -15,22 +17,30 @@ pub const BUILTIN_RULE_PACK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/b
 static BUILTIN_INSTANCE: OnceLock<Prosody> = OnceLock::new();
 
 #[derive(Debug, Clone)]
-struct CompiledLanguageRules {
-    vowels: BTreeSet<String>,
-    diphthongs_desc: Vec<String>,
-    normalise_desc: Vec<(String, String)>,
+pub(crate) struct CompiledLanguageRules {
+    pub(crate) vowels: BTreeSet<String>,
+    pub(crate) long_vowels: BTreeSet<String>,
+    pub(crate) diphthongs_desc: Vec<String>,
+    pub(crate) normalise_desc: Vec<(String, String)>,
     length_strip_desc: Vec<(String, String)>,
-    self_alliterating_desc: Vec<String>,
-    cluster_staves_desc: Vec<(String, String)>,
+    pub(crate) self_alliterating_desc: Vec<String>,
+    pub(crate) cluster_staves_desc: Vec<(String, String)>,
     verb_prefixes_desc: Vec<String>,
     other_prefixes_desc: Vec<String>,
     norse_lost_initial_desc: Vec<String>,
+    pub(crate) vowel_alliterating_glides_desc: Vec<String>,
+    pub(crate) rhyme_ignored_suffix_consonants: BTreeSet<String>,
+    pub(crate) rhyme_ignored_glides: BTreeSet<String>,
+    pub(crate) rhyme_vowel_equivalences: Vec<(BTreeSet<String>, String, String)>,
+    pub(crate) unstressed_word_map: BTreeMap<String, String>,
+    pub(crate) merged_words: Vec<(String, String, String)>,
     min_remainder_len: usize,
 }
 
 impl CompiledLanguageRules {
     fn from_file(file: LanguageRulesFile) -> Self {
         let vowels = file.vowels.into_iter().collect();
+        let long_vowels = file.long_vowels.into_iter().collect();
         let diphthongs_desc = sort_strings_desc(file.diphthongs);
         let normalise_desc = sort_pairs_desc(file.normalise);
         let length_strip_desc = sort_pairs_desc(file.length_strip);
@@ -39,8 +49,34 @@ impl CompiledLanguageRules {
         let verb_prefixes_desc = sort_strings_desc(file.verb_prefixes);
         let other_prefixes_desc = sort_strings_desc(file.other_prefixes);
         let norse_lost_initial_desc = sort_strings_desc(file.norse_lost_initial);
+        let vowel_alliterating_glides_desc = sort_strings_desc(file.vowel_alliterating_glides);
+        let rhyme_ignored_suffix_consonants =
+            file.rhyme_ignored_suffix_consonants.into_iter().collect();
+        let rhyme_ignored_glides = file.rhyme_ignored_glides.into_iter().collect();
+        let rhyme_vowel_equivalences = file
+            .rhyme_vowel_equivalences
+            .into_iter()
+            .map(|eq| (eq.vowels.into_iter().collect(), eq.note, eq.source))
+            .collect();
+        let mut unstressed_word_map = BTreeMap::new();
+        for group in file.unstressed_word_groups {
+            for word in group.words {
+                unstressed_word_map
+                    .entry(word)
+                    .or_insert_with(|| group.group.clone());
+            }
+        }
+        let merged_words = file
+            .merged_words
+            .into_iter()
+            .filter_map(|r| {
+                let mut it = r.forms.into_iter();
+                Some((it.next()?, it.next()?, r.merged))
+            })
+            .collect();
         Self {
             vowels,
+            long_vowels,
             diphthongs_desc,
             normalise_desc,
             length_strip_desc,
@@ -49,16 +85,23 @@ impl CompiledLanguageRules {
             verb_prefixes_desc,
             other_prefixes_desc,
             norse_lost_initial_desc,
+            vowel_alliterating_glides_desc,
+            rhyme_ignored_suffix_consonants,
+            rhyme_ignored_glides,
+            rhyme_vowel_equivalences,
+            unstressed_word_map,
+            merged_words,
             min_remainder_len: usize::from(file.min_remainder_len),
         }
     }
 }
 
-/// Pure, thread-safe prosody engine holding compiled per-language rule sets.
+/// Pure, thread-safe prosody engine holding compiled per-language and metre rule sets.
 #[derive(Debug, Clone)]
 pub struct Prosody {
     content_version: String,
     languages: BTreeMap<String, CompiledLanguageRules>,
+    pub(crate) metres: BTreeMap<String, MetreRulesFile>,
 }
 
 impl Prosody {
@@ -81,9 +124,15 @@ impl Prosody {
             let code = lang.language.clone();
             languages.insert(code, CompiledLanguageRules::from_file(lang));
         }
+        let mut metres = BTreeMap::new();
+        for metre in decoded.payload.metres {
+            let id = metre.id.clone();
+            metres.insert(id, metre);
+        }
         Ok(Self {
             content_version: decoded.content_version,
             languages,
+            metres,
         })
     }
 
@@ -312,7 +361,10 @@ impl Prosody {
         Ok(matched)
     }
 
-    fn language_rules(&self, lang: &str) -> Result<&CompiledLanguageRules, ProsodyError> {
+    pub(crate) fn language_rules(
+        &self,
+        lang: &str,
+    ) -> Result<&CompiledLanguageRules, ProsodyError> {
         self.languages
             .get(lang)
             .ok_or_else(|| ProsodyError::UnknownLanguage {
@@ -346,7 +398,7 @@ fn is_vowel_char(vowels: &BTreeSet<String>, ch: char) -> bool {
     vowels.contains(ch.encode_utf8(&mut buf))
 }
 
-fn strip_diacritics(s: &str) -> String {
+pub(crate) fn strip_diacritics(s: &str) -> String {
     s.nfd().filter(|c| !is_combining_mark(*c)).nfc().collect()
 }
 
@@ -379,7 +431,7 @@ fn apply_replacements(input: &str, pairs_desc: &[(String, String)]) -> String {
     out
 }
 
-fn first_token_letters(s: &str) -> Vec<String> {
+pub(crate) fn first_token_letters(s: &str) -> Vec<String> {
     let Some(token) = s.split_whitespace().next() else {
         return Vec::new();
     };

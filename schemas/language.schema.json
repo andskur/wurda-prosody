@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://wurda.org/schemas/prosody/language.schema.json",
   "title": "Wurda Prosody Language Rules",
-  "description": "Per-language prosody rules for alliteration and internal rhyme.",
+  "description": "Per-language prosody rules for alliteration, internal rhyme, and verse metre checking.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -35,7 +35,16 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "pattern": "^[a-z]$"
+        "minLength": 1,
+        "maxLength": 1
+      }
+    },
+    "long_vowels": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
       }
     },
     "diphthongs": {
@@ -110,6 +119,111 @@
       "items": {
         "type": "string",
         "minLength": 1
+      }
+    },
+    "vowel_alliterating_glides": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "rhyme_ignored_suffix_consonants": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "rhyme_ignored_glides": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "rhyme_vowel_equivalences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["vowels", "source", "note"],
+        "properties": {
+          "vowels": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "unstressed_word_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["group", "source", "words"],
+        "properties": {
+          "group": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "words": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "merged_words": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["forms", "merged", "source"],
+        "properties": {
+          "forms": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "merged": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
       }
     }
   }

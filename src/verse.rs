@@ -1,0 +1,2239 @@
+//! Pure, deterministic, bounded verse metre checker for old Germanic and Old Norse metres.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
+
+use crate::error::ProsodyError;
+use crate::model::{
+    CadenceRule, LineRhymeRule, LineRole, MetreLineRule, MetreRulesFile, MissingRhymeSeverity,
+    ReviewStatus, RhymeKind, Stave,
+};
+use crate::prosody::{CompiledLanguageRules, Prosody, first_token_letters, strip_diacritics};
+
+/// Maximum permitted character length across all words in a verse request.
+pub const MAX_VERSE_CHARS: usize = 8_192;
+
+/// Maximum permitted total word count in a verse request.
+pub const MAX_VERSE_WORDS: usize = 512;
+
+/// Maximum permitted line count in a verse request.
+pub const MAX_VERSE_LINES: usize = 64;
+
+/// Upper bound on states explored when choosing line divisions automatically.
+pub const MAX_AUTO_DIVISION_STATES: usize = 4_096;
+
+/// Optional part-of-speech hint supplied with a word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordPos {
+    /// Noun.
+    Noun,
+    /// Proper noun / personal name.
+    ProperNoun,
+    /// Adjective.
+    Adjective,
+    /// Numeral.
+    Numeral,
+    /// Finite or non-finite verb.
+    Verb,
+    /// Adverb.
+    Adverb,
+    /// Pronoun or determiner.
+    Pronoun,
+    /// Preposition / adposition.
+    Preposition,
+    /// Conjunction.
+    Conjunction,
+    /// Particle.
+    Particle,
+    /// Auxiliary verb.
+    Auxiliary,
+    /// Other or unknown part of speech.
+    Other,
+}
+
+/// Optional explicit stress override supplied by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StressMark {
+    /// Force the word to be treated as stressed.
+    Stressed,
+    /// Force the word to be treated as unstressed.
+    Unstressed,
+}
+
+/// One input word with optional lexical annotations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerseWord {
+    /// Surface word text in normalised spelling.
+    pub text: String,
+    /// Optional part of speech (from caller or lexicon lookup).
+    #[serde(default)]
+    pub pos: Option<WordPos>,
+    /// Optional manual stress mark.
+    #[serde(default)]
+    pub stress: Option<StressMark>,
+    /// Optional stable lexicon entry ID.
+    #[serde(default)]
+    pub entry_id: Option<String>,
+}
+
+impl VerseWord {
+    /// Creates an unannotated word.
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            pos: None,
+            stress: None,
+            entry_id: None,
+        }
+    }
+}
+
+/// Input to [`Prosody::check_verse`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerseInput {
+    /// Language code (for example `"gem-pro"` or `"non"`).
+    pub language: String,
+    /// Lines of words. If `line_breaks_given` is `false`, all words may be in one line.
+    pub lines: Vec<Vec<VerseWord>>,
+    /// Whether the caller supplied intentional line breaks.
+    pub line_breaks_given: bool,
+    /// Optional single metre ID to check; `None` checks every loaded metre.
+    #[serde(default)]
+    pub metre: Option<String>,
+}
+
+/// Four-valued verdict for a metre check. No single numeric score is returned anywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// All required rules pass (assumptions may still be noted).
+    Fits,
+    /// Only minor or historically attested deviations occur.
+    Close,
+    /// Core required rules fail.
+    DoesNotFit,
+    /// Insufficient input or unresolved information prevents a verdict.
+    CannotTell,
+}
+
+/// Whether a metre belongs to the input language's historical period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageLabel {
+    /// Metre is native to the language's historical period.
+    PeriodForm,
+    /// Later Norse metre applied to an earlier language (such as Proto-Germanic).
+    ModernUse,
+}
+
+/// Source of line breaks used in an analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DivisionMode {
+    /// Caller supplied the line breaks.
+    Given,
+    /// Engine selected line breaks automatically within its search bound.
+    ChosenByWurda,
+}
+
+/// Outcome status of one rule check on a line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleStatus {
+    /// Rule passed.
+    Pass,
+    /// Rule failed.
+    Miss,
+    /// Rule was not judged (for example rhythm in early runic texts).
+    Unknown,
+}
+
+/// Individual rule check outcome with a stable machine-readable reason code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleOutcome {
+    /// Rule category (for example `"alliteration"`, `"positions"`, `"rhyme"`, `"cadence"`).
+    pub rule: String,
+    /// Pass, miss, or unknown.
+    pub status: RuleStatus,
+    /// Stable reason code.
+    pub reason_code: String,
+    /// Plain-English explanation.
+    pub detail: String,
+    /// Scholarly source backing the rule.
+    pub source: String,
+}
+
+/// Explicit assumption or note recorded during checking.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assumption {
+    /// Optional 0-based line index where the assumption applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_index: Option<usize>,
+    /// Stable assumption code.
+    pub code: String,
+    /// Plain-English note.
+    pub detail: String,
+}
+
+/// One alliterating stave occurrence inside a line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaveOccurrence {
+    /// 0-based word index within the line.
+    pub word_index: usize,
+    /// Surface word text.
+    pub word: String,
+    /// Normalised stave value (for example `"h"`, `"st"`, `"vowel:a"`).
+    pub stave: String,
+    /// True if this word carries the head stave (*höfuðstafr*).
+    pub is_head_stave: bool,
+    /// True if a normally unstressed word was promoted to carry this stave.
+    pub promoted: bool,
+}
+
+/// One internal rhyme (*hending*) pair inside a line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RhymePair {
+    /// Type of rhyme matched (`Full` or `Half`).
+    pub kind: RhymeKind,
+    /// 0-based index of the first word.
+    pub first_word_index: usize,
+    /// First word text.
+    pub first_word: String,
+    /// First rhyming syllable index inside the word.
+    pub first_syllable: usize,
+    /// Matched vowel+coda snippet for the first syllable.
+    pub first_segment: String,
+    /// 0-based index of the second word.
+    pub second_word_index: usize,
+    /// Second word text.
+    pub second_word: String,
+    /// Second rhyming syllable index inside the word.
+    pub second_syllable: usize,
+    /// Matched vowel+coda snippet for the second syllable.
+    pub second_segment: String,
+    /// Whether the second rhyming syllable occupies the second-to-last syllable of the line.
+    pub second_is_penultimate: bool,
+    /// True when matched using an early skaldic vowel equivalence (such as `a` : `ǫ`).
+    pub used_vowel_equivalence: bool,
+}
+
+/// Detailed analysis for a single line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineAnalysis {
+    /// 0-based line index.
+    pub index: usize,
+    /// Structural role assigned to this line.
+    pub role: LineRole,
+    /// Words assigned to this line.
+    pub words: Vec<String>,
+    /// Raw syllable count before resolution or word merging.
+    pub raw_syllables: usize,
+    /// Metrical position count after resolution and word merging.
+    pub resolved_syllables: usize,
+    /// Word indices treated as stressed.
+    pub stressed_words: Vec<usize>,
+    /// Alliterating staves participating in this line.
+    pub staves: Vec<StaveOccurrence>,
+    /// Head stave of this line (if off-verse).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_stave: Option<String>,
+    /// Internal rhyme pairs found on this line.
+    pub rhymes: Vec<RhymePair>,
+    /// Individual rule outcomes for this line.
+    pub rules: Vec<RuleOutcome>,
+}
+
+/// Result for one metre checked against the input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetreResult {
+    /// Metre ID (for example `"drottkvaett"`).
+    pub metre_id: String,
+    /// Display name.
+    pub metre_name: String,
+    /// Period classification label.
+    pub usage: UsageLabel,
+    /// Human-readable usage note when `usage == UsageLabel::ModernUse`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_note: Option<String>,
+    /// Scholarly review status of this metre definition.
+    pub review: ReviewStatus,
+    /// Explanation when `review == ReviewStatus::Pending`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_note: Option<String>,
+    /// Four-valued verdict.
+    pub verdict: Verdict,
+    /// Whether the input is shorter than a full stanza.
+    pub fragment: bool,
+    /// Whether line breaks were given or chosen automatically.
+    pub division: DivisionMode,
+    /// Number of equally good divisions found when `division == DivisionMode::ChosenByWurda`.
+    pub equally_good_divisions: usize,
+    /// Explicit assumptions and notes recorded for this check.
+    pub assumptions: Vec<Assumption>,
+    /// Per-line analysis results.
+    pub lines: Vec<LineAnalysis>,
+}
+
+/// Public summary metadata for a loaded metre definition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MetreSummary {
+    /// Metre ID.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Plain-English description.
+    pub description: String,
+    /// Historical period string (`"proto_germanic"` or `"old_norse"`).
+    pub period: String,
+    /// Native language codes.
+    pub native_languages: Vec<String>,
+    /// Scholarly review status.
+    pub review: ReviewStatus,
+    /// Optional note explaining pending review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_note: Option<String>,
+    /// Expected stanza line count.
+    pub stanza_lines: u16,
+    /// Rule sources.
+    pub sources: Vec<String>,
+}
+
+/// Complete output of [`Prosody::check_verse`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerseCheckResult {
+    /// Language code checked.
+    pub language: String,
+    /// Rule pack content version used.
+    pub rule_pack_version: String,
+    /// Results ordered with period forms first, then modern-use later Norse metres.
+    pub metres: Vec<MetreResult>,
+}
+
+#[derive(Debug, Clone)]
+struct Syllable {
+    word_index: usize,
+    syllable_in_word: usize,
+    nucleus: String,
+    coda_raw: String,
+    is_long: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PreparedWord {
+    text: String,
+    norm: String,
+    pos: Option<WordPos>,
+    explicit_stress: Option<StressMark>,
+    unstressed_group: Option<String>,
+    stave: Option<Stave>,
+    syllables: Vec<Syllable>,
+    ends_heavy_trochee: bool,
+}
+
+impl PreparedWord {
+    fn base_stressed(&self) -> (bool, bool) {
+        if let Some(mark) = self.explicit_stress {
+            return (mark == StressMark::Stressed, false);
+        }
+        if let Some(pos) = self.pos {
+            let stressed = matches!(
+                pos,
+                WordPos::Noun
+                    | WordPos::ProperNoun
+                    | WordPos::Adjective
+                    | WordPos::Numeral
+                    | WordPos::Verb
+                    | WordPos::Adverb
+            );
+            return (stressed, false);
+        }
+        if self.unstressed_group.is_some() {
+            return (false, false);
+        }
+        (true, true) // assumed stressed
+    }
+
+    fn is_promotable(&self) -> bool {
+        if self.explicit_stress == Some(StressMark::Unstressed) {
+            return false;
+        }
+        if let Some(pos) = self.pos {
+            return matches!(
+                pos,
+                WordPos::Pronoun
+                    | WordPos::Preposition
+                    | WordPos::Conjunction
+                    | WordPos::Particle
+                    | WordPos::Auxiliary
+            );
+        }
+        self.unstressed_group.is_some()
+    }
+
+    fn is_verb(&self) -> bool {
+        matches!(self.pos, Some(WordPos::Verb | WordPos::Auxiliary))
+    }
+
+    fn is_finite_pronoun_or_particle(&self) -> bool {
+        matches!(
+            self.pos,
+            Some(
+                WordPos::Pronoun
+                    | WordPos::Preposition
+                    | WordPos::Conjunction
+                    | WordPos::Particle
+                    | WordPos::Auxiliary
+            )
+        ) || self.unstressed_group.is_some()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct DivisionRank {
+    miss_count: usize,
+    close_count: usize,
+    unknown_count: usize,
+    stave_miss_count: usize,
+    rhyme_miss_count: usize,
+    cadence_miss_count: usize,
+    position_miss_count: usize,
+    negative_matched_staves: isize,
+    assumptions_count: usize,
+}
+
+impl Prosody {
+    /// Returns summary metadata for all metres present in the loaded rule pack.
+    pub fn metres(&self) -> Vec<MetreSummary> {
+        self.metres
+            .values()
+            .map(|m| MetreSummary {
+                id: m.id.clone(),
+                name: m.name.clone(),
+                description: m.description.clone(),
+                period: match m.period {
+                    crate::model::MetrePeriod::ProtoGermanic => "proto_germanic".to_owned(),
+                    crate::model::MetrePeriod::OldNorse => "old_norse".to_owned(),
+                },
+                native_languages: m.native_languages.clone(),
+                review: m.review,
+                review_note: m.review_note.clone(),
+                stanza_lines: m.stanza_lines,
+                sources: m.sources.clone(),
+            })
+            .collect()
+    }
+
+    /// Checks a verse text against one or all loaded metres.
+    pub fn check_verse(&self, input: &VerseInput) -> Result<VerseCheckResult, ProsodyError> {
+        let lang_rules = self.language_rules(&input.language)?;
+        validate_verse_bounds(input)?;
+
+        let selected_metres: Vec<&MetreRulesFile> = match input.metre.as_deref() {
+            Some(id) => {
+                let m = self
+                    .metres
+                    .get(id)
+                    .ok_or_else(|| ProsodyError::UnknownMetre { id: id.to_owned() })?;
+                vec![m]
+            }
+            None => {
+                let mut all: Vec<&MetreRulesFile> = self.metres.values().collect();
+                all.sort_by(|a, b| {
+                    let a_native = a.native_languages.iter().any(|l| l == &input.language);
+                    let b_native = b.native_languages.iter().any(|l| l == &input.language);
+                    b_native
+                        .cmp(&a_native)
+                        .then_with(|| a.stanza_lines.cmp(&b.stanza_lines))
+                        .then_with(|| a.id.cmp(&b.id))
+                });
+                all
+            }
+        };
+
+        let non_empty_lines: Vec<Vec<VerseWord>> = input
+            .lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .filter(|w| !clean_word_text(&w.text).is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            .filter(|line| !line.is_empty())
+            .collect();
+
+        let mut results = Vec::with_capacity(selected_metres.len());
+        for metre in selected_metres {
+            let result = evaluate_metre(
+                lang_rules,
+                &input.language,
+                metre,
+                &non_empty_lines,
+                input.line_breaks_given,
+            );
+            results.push(result);
+        }
+
+        // Apply stanza-level disambiguation between grouped metres (fornyrdislag <-> malahattr)
+        // when both are present and evaluated on the same input.
+        apply_stanza_group_disambiguation(&mut results);
+
+        Ok(VerseCheckResult {
+            language: input.language.clone(),
+            rule_pack_version: self.rule_pack_version().to_owned(),
+            metres: results,
+        })
+    }
+}
+
+fn validate_verse_bounds(input: &VerseInput) -> Result<(), ProsodyError> {
+    if input.lines.len() > MAX_VERSE_LINES {
+        return Err(ProsodyError::InputTooLarge {
+            limit_name: "lines",
+            actual: input.lines.len(),
+            max: MAX_VERSE_LINES,
+        });
+    }
+    let mut total_words = 0usize;
+    let mut total_chars = 0usize;
+    for line in &input.lines {
+        total_words = total_words.saturating_add(line.len());
+        if total_words > MAX_VERSE_WORDS {
+            return Err(ProsodyError::InputTooLarge {
+                limit_name: "words",
+                actual: total_words,
+                max: MAX_VERSE_WORDS,
+            });
+        }
+        for word in line {
+            total_chars = total_chars.saturating_add(word.text.chars().count());
+            if total_chars > MAX_VERSE_CHARS {
+                return Err(ProsodyError::InputTooLarge {
+                    limit_name: "chars",
+                    actual: total_chars,
+                    max: MAX_VERSE_CHARS,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn evaluate_metre(
+    lang: &CompiledLanguageRules,
+    lang_code: &str,
+    metre: &MetreRulesFile,
+    lines: &[Vec<VerseWord>],
+    line_breaks_given: bool,
+) -> MetreResult {
+    let is_native = metre.native_languages.iter().any(|l| l == lang_code);
+    let usage = if is_native {
+        UsageLabel::PeriodForm
+    } else {
+        UsageLabel::ModernUse
+    };
+    let usage_note = if is_native {
+        None
+    } else {
+        Some("modern use of a later Norse metre".to_owned())
+    };
+    let review_note = if metre.review == ReviewStatus::Pending {
+        metre.review_note.clone()
+    } else {
+        None
+    };
+
+    if lines.is_empty() {
+        return MetreResult {
+            metre_id: metre.id.clone(),
+            metre_name: metre.name.clone(),
+            usage,
+            usage_note,
+            review: metre.review,
+            review_note,
+            verdict: Verdict::CannotTell,
+            fragment: true,
+            division: if line_breaks_given {
+                DivisionMode::Given
+            } else {
+                DivisionMode::ChosenByWurda
+            },
+            equally_good_divisions: 1,
+            assumptions: vec![Assumption {
+                line_index: None,
+                code: "empty_input".to_owned(),
+                detail: "no words were supplied".to_owned(),
+            }],
+            lines: Vec::new(),
+        };
+    }
+
+    let is_early_allit_only = lang_code == "gem-pro" && !metre.judge_rhythm_in_early_languages;
+
+    if line_breaks_given {
+        let (line_analyses, mut assumptions, verdict, fragment) =
+            evaluate_lines(lang, metre, lines, is_early_allit_only);
+        if is_early_allit_only {
+            assumptions.insert(
+                0,
+                Assumption {
+                    line_index: None,
+                    code: "rhythm_not_judged".to_owned(),
+                    detail: "For early runic and Proto-Germanic texts, only alliteration is judged; rhythm and syllable weight were not judged (Marold 2011, p. 86)."
+                        .to_owned(),
+                },
+            );
+        }
+        return MetreResult {
+            metre_id: metre.id.clone(),
+            metre_name: metre.name.clone(),
+            usage,
+            usage_note,
+            review: metre.review,
+            review_note,
+            verdict,
+            fragment,
+            division: DivisionMode::Given,
+            equally_good_divisions: 1,
+            assumptions,
+            lines: line_analyses,
+        };
+    }
+
+    // Automatic line division within MAX_AUTO_DIVISION_STATES.
+    let flat_words: Vec<VerseWord> = lines.iter().flat_map(|l| l.iter().cloned()).collect();
+    let (best_lines, mut best_assumptions, best_verdict, best_fragment, equally_good) =
+        choose_best_division(lang, metre, &flat_words, is_early_allit_only);
+    if is_early_allit_only {
+        best_assumptions.insert(
+            0,
+            Assumption {
+                line_index: None,
+                code: "rhythm_not_judged".to_owned(),
+                detail: "For early runic and Proto-Germanic texts, only alliteration is judged; rhythm and syllable weight were not judged (Marold 2011, p. 86)."
+                    .to_owned(),
+            },
+        );
+    }
+    if equally_good > 1 {
+        best_assumptions.push(Assumption {
+            line_index: None,
+            code: "multiple_equal_divisions".to_owned(),
+            detail: format!(
+                "{equally_good} line divisions matched equally well; showing the first."
+            ),
+        });
+    }
+
+    MetreResult {
+        metre_id: metre.id.clone(),
+        metre_name: metre.name.clone(),
+        usage,
+        usage_note,
+        review: metre.review,
+        review_note,
+        verdict: best_verdict,
+        fragment: best_fragment,
+        division: DivisionMode::ChosenByWurda,
+        equally_good_divisions: equally_good,
+        assumptions: best_assumptions,
+        lines: best_lines,
+    }
+}
+
+fn choose_best_division(
+    lang: &CompiledLanguageRules,
+    metre: &MetreRulesFile,
+    words: &[VerseWord],
+    is_early_allit_only: bool,
+) -> (Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool, usize) {
+    let n = words.len();
+    if n <= 1 {
+        let single = vec![words.to_vec()];
+        let (analyses, assumptions, verdict, fragment) =
+            evaluate_lines(lang, metre, &single, is_early_allit_only);
+        return (analyses, assumptions, verdict, fragment, 1);
+    }
+
+    let mut states = 0usize;
+    let mut best_rank: Option<DivisionRank> = None;
+    let mut best_result: Option<(Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool)> = None;
+    let mut equally_good = 0usize;
+
+    let mut consider = |candidate_lines: Vec<Vec<VerseWord>>, state_count: &mut usize| {
+        *state_count += 1;
+        let (analyses, assumptions, verdict, fragment) =
+            evaluate_lines(lang, metre, &candidate_lines, is_early_allit_only);
+        let rank = rank_evaluation(&analyses, &assumptions);
+        match &best_rank {
+            None => {
+                best_rank = Some(rank);
+                best_result = Some((analyses, assumptions, verdict, fragment));
+                equally_good = 1;
+            }
+            Some(prev) if rank < *prev => {
+                best_rank = Some(rank);
+                best_result = Some((analyses, assumptions, verdict, fragment));
+                equally_good = 1;
+            }
+            Some(prev) if rank == *prev => {
+                equally_good += 1;
+            }
+            _ => {}
+        }
+    };
+
+    if metre.id == "germanic_long_line" {
+        // Try all 2-line splits (long line) and 3-line splits (long line + full line, e.g. Kjølevik).
+        for i in 1..n {
+            if states >= MAX_AUTO_DIVISION_STATES {
+                break;
+            }
+            consider(vec![words[..i].to_vec(), words[i..].to_vec()], &mut states);
+        }
+        // Wait: in early allit-only mode, `positions` is always Unknown (rhythm_not_judged).
+        // Prefer dividing off a self-alliterating tail as a FullLine when the 2-line split leaves
+        // unlinked alliterating words at the end (e.g. Kjølevik).
+        if n >= 4 {
+            for i in 1..(n - 1) {
+                for j in (i + 1)..n {
+                    if states >= MAX_AUTO_DIVISION_STATES {
+                        break;
+                    }
+                    // Only consider a 3rd line if it has at least 2 words and self-alliterates.
+                    if n - j >= 2 {
+                        let c_lines = vec![
+                            words[..i].to_vec(),
+                            words[i..j].to_vec(),
+                            words[j..].to_vec(),
+                        ];
+                        let full_ok = {
+                            let prep = prepare_line(lang, &c_lines[2]);
+                            has_internal_alliteration(&prep)
+                        };
+                        if full_ok {
+                            consider(c_lines, &mut states);
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Greedy-plus-bounded-backtracking division for multi-line metres based on target positions.
+        let mut breaks = Vec::new();
+        let mut candidates: Vec<Vec<Vec<VerseWord>>> = Vec::new();
+        search_divisions(lang, metre, words, 0, &mut breaks, &mut candidates);
+        if candidates.is_empty() {
+            consider(vec![words.to_vec()], &mut states);
+        } else {
+            for cand in candidates {
+                consider(cand, &mut states);
+            }
+        }
+    }
+
+    let (analyses, assumptions, verdict, fragment) = best_result
+        .unwrap_or_else(|| evaluate_lines(lang, metre, &[words.to_vec()], is_early_allit_only));
+    (
+        analyses,
+        assumptions,
+        verdict,
+        fragment,
+        equally_good.max(1),
+    )
+}
+
+fn search_divisions(
+    lang: &CompiledLanguageRules,
+    metre: &MetreRulesFile,
+    words: &[VerseWord],
+    start: usize,
+    breaks: &mut Vec<usize>,
+    candidates: &mut Vec<Vec<Vec<VerseWord>>>,
+) {
+    if candidates.len() >= MAX_AUTO_DIVISION_STATES {
+        return;
+    }
+    if start == words.len() {
+        let mut current = Vec::with_capacity(breaks.len());
+        let mut s = 0;
+        for &end in breaks.iter() {
+            current.push(words[s..end].to_vec());
+            s = end;
+        }
+        candidates.push(current);
+        return;
+    }
+    if breaks.len() >= usize::from(metre.stanza_lines) + 2 {
+        return;
+    }
+
+    let rule_idx = breaks.len() % metre.lines.len();
+    let rule = &metre.lines[rule_idx];
+    let min_pos = usize::from(rule.min_positions);
+    let max_pos = usize::from(rule.max_positions);
+
+    let mut raw_acc = 0usize;
+    for end in (start + 1)..=words.len() {
+        let w_sylls = count_word_syllables(lang, &words[end - 1].text);
+        raw_acc += w_sylls;
+        // Allow up to +2 syllables above max_pos for resolution/enclisis.
+        if raw_acc > max_pos + 2 {
+            break;
+        }
+        if raw_acc + 1 >= min_pos {
+            breaks.push(end);
+            search_divisions(lang, metre, words, end, breaks, candidates);
+            breaks.pop();
+            if candidates.len() >= MAX_AUTO_DIVISION_STATES {
+                return;
+            }
+        }
+    }
+}
+
+fn rank_evaluation(analyses: &[LineAnalysis], assumptions: &[Assumption]) -> DivisionRank {
+    let mut miss_count = 0usize;
+    let mut close_count = 0usize;
+    let mut unknown_count = 0usize;
+    let mut stave_miss_count = 0usize;
+    let mut rhyme_miss_count = 0usize;
+    let mut cadence_miss_count = 0usize;
+    let mut position_miss_count = 0usize;
+
+    let mut matched_staves = 0usize;
+    for line in analyses {
+        matched_staves += line.staves.len();
+        for r in &line.rules {
+            match r.status {
+                RuleStatus::Miss => {
+                    miss_count += 1;
+                    match r.rule.as_str() {
+                        "alliteration" => stave_miss_count += 1,
+                        "rhyme" => rhyme_miss_count += 1,
+                        "cadence" => cadence_miss_count += 1,
+                        "positions" => position_miss_count += 1,
+                        _ => {}
+                    }
+                }
+                RuleStatus::Unknown => {
+                    if r.reason_code != "rhythm_not_judged" {
+                        unknown_count += 1;
+                    }
+                }
+                RuleStatus::Pass => {
+                    if r.reason_code == "missing_odd_line_rhyme" {
+                        close_count += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    DivisionRank {
+        miss_count,
+        close_count,
+        unknown_count,
+        stave_miss_count,
+        rhyme_miss_count,
+        cadence_miss_count,
+        position_miss_count,
+        negative_matched_staves: -(matched_staves as isize),
+        assumptions_count: assumptions.len(),
+    }
+}
+
+fn evaluate_lines(
+    lang: &CompiledLanguageRules,
+    metre: &MetreRulesFile,
+    raw_lines: &[Vec<VerseWord>],
+    is_early_allit_only: bool,
+) -> (Vec<LineAnalysis>, Vec<Assumption>, Verdict, bool) {
+    let mut assumptions = Vec::new();
+    let mut analyses = Vec::with_capacity(raw_lines.len());
+    let prepared: Vec<Vec<PreparedWord>> =
+        raw_lines.iter().map(|l| prepare_line(lang, l)).collect();
+
+    let fragment = raw_lines.len() < usize::from(metre.stanza_lines);
+    if fragment {
+        assumptions.push(Assumption {
+            line_index: None,
+            code: "incomplete_stanza".to_owned(),
+            detail: format!(
+                "Input has {} line(s); a complete {} stanza normally has {} line(s).",
+                raw_lines.len(),
+                metre.name,
+                metre.stanza_lines
+            ),
+        });
+    }
+
+    // Assign roles to lines (supporting galdralag extra full lines).
+    let roles = assign_line_roles(metre, raw_lines.len());
+    let mut has_any_miss = false;
+    let mut has_any_close = false;
+    let mut has_any_unknown_only = true;
+    let mut has_odd_close_rhyme = false;
+
+    let mut line_idx = 0usize;
+    while line_idx < raw_lines.len() {
+        let (rule_idx, role) = roles[line_idx];
+        let rule = &metre.lines[rule_idx];
+
+        // If this is an on_verse followed by an off_verse, check the pair together for alliteration.
+        if role == LineRole::OnVerse
+            && line_idx + 1 < raw_lines.len()
+            && roles[line_idx + 1].1 == LineRole::OffVerse
+        {
+            let off_rule = &metre.lines[roles[line_idx + 1].0];
+            let (mut on_a, mut off_a, mut pair_assumptions) = evaluate_pair(
+                lang,
+                line_idx,
+                rule,
+                off_rule,
+                &prepared[line_idx],
+                &prepared[line_idx + 1],
+                is_early_allit_only,
+            );
+            assumptions.append(&mut pair_assumptions);
+
+            // Check internal rhyme, positions, cadence on each half separately.
+            check_line_rhythm_rhyme_cadence(
+                lang,
+                line_idx,
+                rule,
+                &prepared[line_idx],
+                is_early_allit_only,
+                &mut on_a,
+                &mut assumptions,
+                &mut has_odd_close_rhyme,
+            );
+            check_line_rhythm_rhyme_cadence(
+                lang,
+                line_idx + 1,
+                off_rule,
+                &prepared[line_idx + 1],
+                is_early_allit_only,
+                &mut off_a,
+                &mut assumptions,
+                &mut has_odd_close_rhyme,
+            );
+
+            for a in [&on_a, &off_a] {
+                for r in &a.rules {
+                    match r.status {
+                        RuleStatus::Pass => has_any_unknown_only = false,
+                        RuleStatus::Miss => {
+                            has_any_unknown_only = false;
+                            has_any_miss = true;
+                        }
+                        RuleStatus::Unknown => {}
+                    }
+                    if r.reason_code == "missing_odd_line_rhyme"
+                        || r.reason_code == "position_count_near"
+                    {
+                        has_any_close = true;
+                    }
+                }
+            }
+            analyses.push(on_a);
+            analyses.push(off_a);
+            line_idx += 2;
+        } else {
+            // Standalone full line OR unpaired on_verse/off_verse (fragment or Kjølevik extension).
+            let effective_role = if metre.id == "germanic_long_line" && line_idx >= 2 {
+                LineRole::FullLine
+            } else {
+                role
+            };
+            let mut single_a = evaluate_single_line(
+                lang,
+                line_idx,
+                effective_role,
+                rule,
+                &prepared[line_idx],
+                is_early_allit_only,
+                &mut assumptions,
+                &mut has_odd_close_rhyme,
+            );
+            if effective_role == LineRole::FullLine
+                && !is_early_allit_only
+                && rule.cadence == CadenceRule::Any
+            {
+                // Keep cadence as-is for non-ljodahattr full lines.
+                let _ = &mut single_a;
+            }
+            for r in &single_a.rules {
+                match r.status {
+                    RuleStatus::Pass => has_any_unknown_only = false,
+                    RuleStatus::Miss => {
+                        has_any_unknown_only = false;
+                        has_any_miss = true;
+                    }
+                    RuleStatus::Unknown => {}
+                }
+                if r.reason_code == "missing_odd_line_rhyme"
+                    || r.reason_code == "position_count_near"
+                {
+                    has_any_close = true;
+                }
+            }
+            analyses.push(single_a);
+            line_idx += 1;
+        }
+    }
+
+    // Check stanza-level rule for galdralag: must contain at least one extra full line beyond ljodahattr.
+    if metre.allow_extra_full_lines && !fragment {
+        let full_line_count = analyses
+            .iter()
+            .filter(|a| a.role == LineRole::FullLine)
+            .count();
+        if full_line_count < 3 {
+            has_any_miss = true;
+            assumptions.push(Assumption {
+                line_index: None,
+                code: "galdralag_extra_full_line_missing".to_owned(),
+                detail:
+                    "Galdralag expects at least one extra full line beyond standard ljóðaháttr."
+                        .to_owned(),
+            });
+        }
+    }
+
+    // Handle missing odd-line rhyme severity for dróttkvætt: close, not does_not_fit!
+    let verdict = if has_any_unknown_only {
+        Verdict::CannotTell
+    } else if has_any_miss {
+        Verdict::DoesNotFit
+    } else if has_any_close || has_odd_close_rhyme {
+        Verdict::Close
+    } else {
+        Verdict::Fits
+    };
+
+    (analyses, assumptions, verdict, fragment)
+}
+
+fn assign_line_roles(metre: &MetreRulesFile, count: usize) -> Vec<(usize, LineRole)> {
+    let mut out = Vec::with_capacity(count);
+    let pat = &metre.lines;
+    if pat.is_empty() {
+        return out;
+    }
+    if metre.allow_extra_full_lines && pat.len() == 3 {
+        // ljodahattr + extra full line(s): e.g. 7 lines = on, off, full, on, off, full, full.
+        let base_stanza_end = count.min(3);
+        for (i, line_rule) in pat.iter().take(base_stanza_end).enumerate() {
+            out.push((i, line_rule.role));
+        }
+        if count > 3 {
+            // Second half starts at index 3: on, off, then all remaining are full lines.
+            if count > 3 {
+                out.push((0, pat[0].role));
+            }
+            if count > 4 {
+                out.push((1, pat[1].role));
+            }
+            for _ in 5..count {
+                out.push((2, LineRole::FullLine));
+            }
+        }
+        return out;
+    }
+    for i in 0..count {
+        let idx = i % pat.len();
+        out.push((idx, pat[idx].role));
+    }
+    out
+}
+
+struct PairStaveMatch {
+    head: Stave,
+    on_matches: Vec<(usize, bool)>,
+    off_match: (usize, bool),
+}
+
+fn evaluate_pair(
+    lang: &CompiledLanguageRules,
+    on_index: usize,
+    on_rule: &MetreLineRule,
+    off_rule: &MetreLineRule,
+    on_words: &[PreparedWord],
+    off_words: &[PreparedWord],
+    is_early_allit_only: bool,
+) -> (LineAnalysis, LineAnalysis, Vec<Assumption>) {
+    let mut assumptions = Vec::new();
+    let on_stress = default_stressed_indices(on_words, on_index, &mut assumptions);
+    let off_stress = default_stressed_indices(off_words, on_index + 1, &mut assumptions);
+
+    // Collect candidate staves from stressed words first, then promotable unstressed words if needed.
+    let try_find = |allow_promoted: bool| -> Option<PairStaveMatch> {
+        // Candidate off-verse head stave positions:
+        // If head_stave_first_stress is required, prefer the first stressed word of the off-verse.
+        let mut off_cands: Vec<(usize, bool)> = Vec::new();
+        if let Some(&first_s) = off_stress.first()
+            && off_words.get(first_s).is_some_and(|w| w.stave.is_some())
+        {
+            off_cands.push((first_s, false));
+        }
+        if allow_promoted {
+            // Check promotable words before the first stressed word (e.g. `sú` in Atlamál 1, `hann` in Háttatal 1).
+            let limit = off_stress.first().copied().unwrap_or(off_words.len());
+            for (idx, w) in off_words.iter().enumerate().take(limit) {
+                if w.is_promotable() && w.stave.is_some() {
+                    off_cands.push((idx, true));
+                }
+            }
+            if !off_rule.head_stave_first_stress {
+                for &idx in off_stress.iter().skip(1) {
+                    if off_words.get(idx).is_some_and(|w| w.stave.is_some()) {
+                        off_cands.push((idx, false));
+                    }
+                }
+            }
+        } else if !off_rule.head_stave_first_stress {
+            for &idx in off_stress.iter().skip(1) {
+                if off_words.get(idx).is_some_and(|w| w.stave.is_some()) {
+                    off_cands.push((idx, false));
+                }
+            }
+        }
+
+        for &(off_idx, off_prom) in &off_cands {
+            let Some(head_stave) = off_words[off_idx].stave.as_ref() else {
+                continue;
+            };
+            let mut on_matches: Vec<(usize, bool)> = Vec::new();
+            for &on_idx in &on_stress {
+                if let Some(s) = on_words[on_idx].stave.as_ref()
+                    && staves_alliterate(head_stave, s)
+                {
+                    on_matches.push((on_idx, false));
+                }
+            }
+            if allow_promoted && on_matches.len() < usize::from(on_rule.min_staves) {
+                for (on_idx, w) in on_words.iter().enumerate() {
+                    if !on_stress.contains(&on_idx)
+                        && w.is_promotable()
+                        && let Some(s) = w.stave.as_ref()
+                        && staves_alliterate(head_stave, s)
+                    {
+                        on_matches.push((on_idx, true));
+                    }
+                }
+            }
+            if on_matches.len() >= usize::from(on_rule.min_staves) {
+                return Some(PairStaveMatch {
+                    head: head_stave.clone(),
+                    on_matches,
+                    off_match: (off_idx, off_prom),
+                });
+            }
+        }
+        None
+    };
+
+    let best_match = try_find(false).or_else(|| try_find(true));
+
+    let mut on_staves = Vec::new();
+    let mut off_staves = Vec::new();
+
+    if let Some(PairStaveMatch {
+        head,
+        on_matches,
+        off_match: (off_idx, off_prom),
+    }) = best_match
+    {
+        let head_label = format_stave(&head);
+        let head_stave_label = Some(head_label.clone());
+        let mut on_final_stress = on_stress.clone();
+        let mut off_final_stress = off_stress.clone();
+
+        for (w_idx, promoted) in &on_matches {
+            if *promoted {
+                on_final_stress.push(*w_idx);
+                on_final_stress.sort_unstable();
+                assumptions.push(Assumption {
+                    line_index: Some(on_index),
+                    code: "pronoun_or_particle_carries_stave".to_owned(),
+                    detail: format!(
+                        "Normally unstressed word '{}' carries a stave on line {}.",
+                        on_words[*w_idx].text,
+                        on_index + 1
+                    ),
+                });
+            }
+            if on_words[*w_idx].is_verb() {
+                assumptions.push(Assumption {
+                    line_index: Some(on_index),
+                    code: "verb_carries_stave".to_owned(),
+                    detail: format!(
+                        "Verb '{}' carries a stave on line {}.",
+                        on_words[*w_idx].text,
+                        on_index + 1
+                    ),
+                });
+            }
+            let st = on_words[*w_idx]
+                .stave
+                .as_ref()
+                .map(format_stave)
+                .unwrap_or_default();
+            on_staves.push(StaveOccurrence {
+                word_index: *w_idx,
+                word: on_words[*w_idx].text.clone(),
+                stave: st,
+                is_head_stave: false,
+                promoted: *promoted,
+            });
+        }
+
+        if off_prom {
+            off_final_stress.push(off_idx);
+            off_final_stress.sort_unstable();
+            assumptions.push(Assumption {
+                line_index: Some(on_index + 1),
+                code: "pronoun_or_particle_carries_stave".to_owned(),
+                detail: format!(
+                    "Normally unstressed word '{}' carries the head stave on line {}.",
+                    off_words[off_idx].text,
+                    on_index + 2
+                ),
+            });
+        }
+        if off_words[off_idx].is_verb() {
+            assumptions.push(Assumption {
+                line_index: Some(on_index + 1),
+                code: "verb_carries_stave".to_owned(),
+                detail: format!(
+                    "Verb '{}' carries the head stave on line {}.",
+                    off_words[off_idx].text,
+                    on_index + 2
+                ),
+            });
+        }
+        off_staves.push(StaveOccurrence {
+            word_index: off_idx,
+            word: off_words[off_idx].text.clone(),
+            stave: head_label.clone(),
+            is_head_stave: true,
+            promoted: off_prom,
+        });
+
+        let on_allit_rule = RuleOutcome {
+            rule: "alliteration".to_owned(),
+            status: RuleStatus::Pass,
+            reason_code: "staves_match".to_owned(),
+            detail: format!(
+                "{} stave(s) match head stave '{head_label}'.",
+                on_matches.len()
+            ),
+            source: on_rule.stave_source.clone(),
+        };
+        let off_allit_rule = RuleOutcome {
+            rule: "alliteration".to_owned(),
+            status: RuleStatus::Pass,
+            reason_code: "head_stave_matched".to_owned(),
+            detail: format!(
+                "Head stave '{head_label}' on '{}' matches the preceding line.",
+                off_words[off_idx].text
+            ),
+            source: off_rule.stave_source.clone(),
+        };
+
+        let (on_raw, on_res, on_merged) =
+            count_line_positions(lang, on_words, on_rule.allow_resolution_in_final_lift);
+        let (off_raw, off_res, off_merged) =
+            count_line_positions(lang, off_words, off_rule.allow_resolution_in_final_lift);
+        record_merges(on_index, on_merged, &mut assumptions);
+        record_merges(on_index + 1, off_merged, &mut assumptions);
+
+        return (
+            LineAnalysis {
+                index: on_index,
+                role: LineRole::OnVerse,
+                words: on_words.iter().map(|w| w.text.clone()).collect(),
+                raw_syllables: on_raw,
+                resolved_syllables: on_res,
+                stressed_words: on_final_stress,
+                staves: on_staves,
+                head_stave: None,
+                rhymes: Vec::new(),
+                rules: vec![on_allit_rule],
+            },
+            LineAnalysis {
+                index: on_index + 1,
+                role: LineRole::OffVerse,
+                words: off_words.iter().map(|w| w.text.clone()).collect(),
+                raw_syllables: off_raw,
+                resolved_syllables: off_res,
+                stressed_words: off_final_stress,
+                staves: off_staves,
+                head_stave: head_stave_label,
+                rhymes: Vec::new(),
+                rules: vec![off_allit_rule],
+            },
+            assumptions,
+        );
+    }
+
+    // No valid alliteration match found.
+    let expected_head = off_stress
+        .first()
+        .and_then(|&i| off_words[i].stave.as_ref())
+        .map(format_stave)
+        .unwrap_or_else(|| "none".to_owned());
+    let detail_on = if on_rule.min_staves >= 2 {
+        format!(
+            "Needs {} staves matching head stave '{expected_head}'.",
+            on_rule.min_staves
+        )
+    } else {
+        format!("No stave matches head stave '{expected_head}'.")
+    };
+    let on_allit_rule = RuleOutcome {
+        rule: "alliteration".to_owned(),
+        status: RuleStatus::Miss,
+        reason_code: "missing_matching_stave".to_owned(),
+        detail: detail_on,
+        source: on_rule.stave_source.clone(),
+    };
+    let off_allit_rule = RuleOutcome {
+        rule: "alliteration".to_owned(),
+        status: RuleStatus::Miss,
+        reason_code: "head_stave_unmatched".to_owned(),
+        detail: format!("Head stave '{expected_head}' is not matched in the preceding line."),
+        source: off_rule.stave_source.clone(),
+    };
+
+    let (on_raw, on_res, on_merged) =
+        count_line_positions(lang, on_words, on_rule.allow_resolution_in_final_lift);
+    let (off_raw, off_res, off_merged) =
+        count_line_positions(lang, off_words, off_rule.allow_resolution_in_final_lift);
+    record_merges(on_index, on_merged, &mut assumptions);
+    record_merges(on_index + 1, off_merged, &mut assumptions);
+    let _ = is_early_allit_only;
+
+    (
+        LineAnalysis {
+            index: on_index,
+            role: LineRole::OnVerse,
+            words: on_words.iter().map(|w| w.text.clone()).collect(),
+            raw_syllables: on_raw,
+            resolved_syllables: on_res,
+            stressed_words: on_stress,
+            staves: on_staves,
+            head_stave: None,
+            rhymes: Vec::new(),
+            rules: vec![on_allit_rule],
+        },
+        LineAnalysis {
+            index: on_index + 1,
+            role: LineRole::OffVerse,
+            words: off_words.iter().map(|w| w.text.clone()).collect(),
+            raw_syllables: off_raw,
+            resolved_syllables: off_res,
+            stressed_words: off_stress,
+            staves: off_staves,
+            head_stave: Some(expected_head),
+            rhymes: Vec::new(),
+            rules: vec![off_allit_rule],
+        },
+        assumptions,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_single_line(
+    lang: &CompiledLanguageRules,
+    line_index: usize,
+    role: LineRole,
+    rule: &MetreLineRule,
+    words: &[PreparedWord],
+    is_early_allit_only: bool,
+    assumptions: &mut Vec<Assumption>,
+    has_odd_close_rhyme: &mut bool,
+) -> LineAnalysis {
+    let stress = default_stressed_indices(words, line_index, assumptions);
+    let mut staves = Vec::new();
+    let mut rules = Vec::new();
+
+    if role == LineRole::FullLine {
+        // Must self-alliterate within itself on at least 2 words. Try stressed words first,
+        // then allow promoting a normally unstressed pronoun/particle with an explicit assumption
+        // (Sievers 1893, §§27-28, pp. 45-46; e.g. Kjølevik `magu minino`).
+        let mut found: Option<Vec<(usize, String, bool)>> = None;
+        for allow_promoted in [false, true] {
+            let candidates: Vec<(usize, bool)> = (0..words.len())
+                .filter_map(|wi| {
+                    if stress.contains(&wi) {
+                        Some((wi, false))
+                    } else if allow_promoted && words[wi].is_promotable() {
+                        Some((wi, true))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for (i, &(wi, pi)) in candidates.iter().enumerate() {
+                let Some(si) = words[wi].stave.as_ref() else {
+                    continue;
+                };
+                let mut group = vec![(wi, format_stave(si), pi)];
+                for &(wj, pj) in candidates.iter().skip(i + 1) {
+                    if let Some(sj) = words[wj].stave.as_ref()
+                        && staves_alliterate(si, sj)
+                    {
+                        group.push((wj, format_stave(sj), pj));
+                    }
+                }
+                if group.len() >= 2 {
+                    found = Some(group);
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if let Some(group) = found {
+            for (wi, st, promoted) in group {
+                if promoted {
+                    assumptions.push(Assumption {
+                        line_index: Some(line_index),
+                        code: "pronoun_or_particle_carries_stave".to_owned(),
+                        detail: format!(
+                            "Normally unstressed word '{}' carries a stave on line {}.",
+                            words[wi].text,
+                            line_index + 1
+                        ),
+                    });
+                }
+                staves.push(StaveOccurrence {
+                    word_index: wi,
+                    word: words[wi].text.clone(),
+                    stave: st,
+                    is_head_stave: false,
+                    promoted,
+                });
+            }
+            rules.push(RuleOutcome {
+                rule: "alliteration".to_owned(),
+                status: RuleStatus::Pass,
+                reason_code: "full_line_alliterates".to_owned(),
+                detail: format!("{} words alliterate within the full line.", staves.len()),
+                source: rule.stave_source.clone(),
+            });
+        } else {
+            rules.push(RuleOutcome {
+                rule: "alliteration".to_owned(),
+                status: RuleStatus::Miss,
+                reason_code: "full_line_missing_alliteration".to_owned(),
+                detail: "Full line requires at least two alliterating stressed words.".to_owned(),
+                source: rule.stave_source.clone(),
+            });
+        }
+    } else {
+        rules.push(RuleOutcome {
+            rule: "alliteration".to_owned(),
+            status: RuleStatus::Unknown,
+            reason_code: "unpaired_half_line".to_owned(),
+            detail: "No paired line was provided to verify cross-line alliteration.".to_owned(),
+            source: rule.stave_source.clone(),
+        });
+    }
+
+    let (raw, res, merged) = count_line_positions(lang, words, rule.allow_resolution_in_final_lift);
+    record_merges(line_index, merged, assumptions);
+
+    let mut analysis = LineAnalysis {
+        index: line_index,
+        role,
+        words: words.iter().map(|w| w.text.clone()).collect(),
+        raw_syllables: raw,
+        resolved_syllables: res,
+        stressed_words: stress,
+        staves,
+        head_stave: None,
+        rhymes: Vec::new(),
+        rules,
+    };
+
+    check_line_rhythm_rhyme_cadence(
+        lang,
+        line_index,
+        rule,
+        words,
+        is_early_allit_only,
+        &mut analysis,
+        assumptions,
+        has_odd_close_rhyme,
+    );
+    analysis
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_line_rhythm_rhyme_cadence(
+    lang: &CompiledLanguageRules,
+    line_index: usize,
+    rule: &MetreLineRule,
+    words: &[PreparedWord],
+    is_early_allit_only: bool,
+    analysis: &mut LineAnalysis,
+    assumptions: &mut Vec<Assumption>,
+    has_odd_close_rhyme: &mut bool,
+) {
+    if is_early_allit_only {
+        analysis.rules.push(RuleOutcome {
+            rule: "positions".to_owned(),
+            status: RuleStatus::Unknown,
+            reason_code: "rhythm_not_judged".to_owned(),
+            detail: "Rhythm and syllable weight are not judged for early runic and Proto-Germanic texts.".to_owned(),
+            source: rule.rhythm_source.clone(),
+        });
+        return;
+    }
+
+    // 1. Position count check: resolution is optional per resolvable pair, so any count
+    // in min_resolved..=raw is achievable. Pick the achievable count closest to raw inside
+    // min_p..=max_p (or closest overall when out of range).
+    let min_p = usize::from(rule.min_positions);
+    let max_p = usize::from(rule.max_positions);
+    let raw = analysis.raw_syllables;
+    let min_res = analysis.resolved_syllables;
+    let overlap_start = min_res.max(min_p);
+    let overlap_end = raw.min(max_p);
+    let fits_exact = overlap_start <= overlap_end;
+    if fits_exact {
+        let chosen = overlap_end;
+        analysis.resolved_syllables = chosen;
+        analysis.rules.push(RuleOutcome {
+            rule: "positions".to_owned(),
+            status: RuleStatus::Pass,
+            reason_code: "positions_in_range".to_owned(),
+            detail: if raw != chosen {
+                format!("{raw} raw syllables ({chosen} after resolution/merging), expected {min_p}-{max_p}.")
+            } else {
+                format!("{raw} syllables, expected {min_p}-{max_p}.")
+            },
+            source: rule.rhythm_source.clone(),
+        });
+    } else {
+        analysis.rules.push(RuleOutcome {
+            rule: "positions".to_owned(),
+            status: RuleStatus::Miss,
+            reason_code: "positions_out_of_range".to_owned(),
+            detail: format!(
+                "{raw} raw syllables ({min_res} after resolution/merging), expected {min_p}-{max_p}."
+            ),
+            source: rule.rhythm_source.clone(),
+        });
+    }
+
+    // 2. Cadence check.
+    match rule.cadence {
+        CadenceRule::Any => {}
+        CadenceRule::Trochaic => {
+            let last = words.last();
+            let trochaic_ok = match last {
+                Some(w) if w.syllables.len() >= 2 => true,
+                Some(w) if w.syllables.len() == 1 && w.is_finite_pronoun_or_particle() => true,
+                _ => false,
+            };
+            analysis.rules.push(RuleOutcome {
+                rule: "cadence".to_owned(),
+                status: if trochaic_ok {
+                    RuleStatus::Pass
+                } else {
+                    RuleStatus::Miss
+                },
+                reason_code: if trochaic_ok {
+                    "trochaic_cadence".to_owned()
+                } else {
+                    "missing_trochaic_cadence".to_owned()
+                },
+                detail: if trochaic_ok {
+                    "Line ends with a stressed-unstressed cadence.".to_owned()
+                } else {
+                    "Line does not end with a stressed-unstressed cadence.".to_owned()
+                },
+                source: rule
+                    .cadence_source
+                    .clone()
+                    .unwrap_or_else(|| rule.rhythm_source.clone()),
+            });
+        }
+        CadenceRule::BuggeFullLine => {
+            let last = words.last();
+            let fails_bugge = last.is_some_and(|w| w.ends_heavy_trochee);
+            analysis.rules.push(RuleOutcome {
+                rule: "cadence".to_owned(),
+                status: if fails_bugge {
+                    RuleStatus::Miss
+                } else {
+                    RuleStatus::Pass
+                },
+                reason_code: if fails_bugge {
+                    "bugge_heavy_trochee_ending".to_owned()
+                } else {
+                    "bugge_cadence_ok".to_owned()
+                },
+                detail: if fails_bugge {
+                    format!(
+                        "Full line ends in heavy trochee '{}' (Bugge's rule).",
+                        last.map_or("", |w| w.text.as_str())
+                    )
+                } else {
+                    "Full-line ending satisfies Bugge's rule.".to_owned()
+                },
+                source: rule
+                    .cadence_source
+                    .clone()
+                    .unwrap_or_else(|| rule.rhythm_source.clone()),
+            });
+        }
+    }
+
+    // 3. Internal rhyme (hending) check.
+    if rule.rhyme != LineRhymeRule::None {
+        let rhyme_src = rule
+            .rhyme_source
+            .clone()
+            .unwrap_or_else(|| rule.rhythm_source.clone());
+        let (best_pair, eq_note) =
+            find_best_line_rhyme(lang, words, rule.rhyme, rule.rhyme_second_penultimate);
+        if let Some(pair) = best_pair {
+            if let Some(note) = eq_note {
+                assumptions.push(Assumption {
+                    line_index: Some(line_index),
+                    code: "rhyme_vowel_equivalence".to_owned(),
+                    detail: note,
+                });
+            }
+            let penult_ok = !rule.rhyme_second_penultimate || pair.second_is_penultimate;
+            if penult_ok {
+                analysis.rules.push(RuleOutcome {
+                    rule: "rhyme".to_owned(),
+                    status: RuleStatus::Pass,
+                    reason_code: match pair.kind {
+                        RhymeKind::Full => "adalhending_found".to_owned(),
+                        RhymeKind::Half => "skothending_found".to_owned(),
+                    },
+                    detail: format!(
+                        "{} rhyme '{}' : '{}'.",
+                        if pair.kind == RhymeKind::Full {
+                            "Full"
+                        } else {
+                            "Half"
+                        },
+                        pair.first_segment,
+                        pair.second_segment
+                    ),
+                    source: rhyme_src,
+                });
+            } else {
+                analysis.rules.push(RuleOutcome {
+                    rule: "rhyme".to_owned(),
+                    status: RuleStatus::Miss,
+                    reason_code: "second_rhyme_not_penultimate".to_owned(),
+                    detail: format!(
+                        "Found rhyme '{}' : '{}', but the second rhyme is not on the second-to-last syllable.",
+                        pair.first_segment, pair.second_segment
+                    ),
+                    source: rhyme_src,
+                });
+            }
+            analysis.rhymes.push(pair);
+        } else if rule.rhyme_missing_severity == MissingRhymeSeverity::Close {
+            *has_odd_close_rhyme = true;
+            analysis.rules.push(RuleOutcome {
+                rule: "rhyme".to_owned(),
+                status: RuleStatus::Pass,
+                reason_code: "missing_odd_line_rhyme".to_owned(),
+                detail: "No internal half rhyme found on this odd line (close, not a failure, under early skaldic usage; Frog 2023, p. 23).".to_owned(),
+                source: rhyme_src,
+            });
+        } else {
+            analysis.rules.push(RuleOutcome {
+                rule: "rhyme".to_owned(),
+                status: RuleStatus::Miss,
+                reason_code: "missing_required_rhyme".to_owned(),
+                detail: "Required full internal rhyme (aðalhending) not found.".to_owned(),
+                source: rhyme_src,
+            });
+        }
+    }
+}
+
+fn apply_stanza_group_disambiguation(results: &mut [MetreResult]) {
+    let f_idx = results.iter().position(|r| r.metre_id == "fornyrdislag");
+    let m_idx = results.iter().position(|r| r.metre_id == "malahattr");
+    let (Some(fi), Some(mi)) = (f_idx, m_idx) else {
+        return;
+    };
+    if results[fi].lines.is_empty() || results[mi].lines.is_empty() {
+        return;
+    }
+
+    let mut four_pos = 0usize;
+    let mut five_plus = 0usize;
+    for line in &results[fi].lines {
+        let p = line.resolved_syllables;
+        if p <= 4 {
+            four_pos += 1;
+        } else {
+            five_plus += 1;
+        }
+    }
+    let total = four_pos + five_plus;
+    if total == 0 {
+        return;
+    }
+
+    // Whole-stanza distinction: if alliteration holds on all lines, pick the better-fitting
+    // stanza rhythm (or mark both as fits when ambiguous).
+    let f_allit_ok = results[fi].lines.iter().all(|l| {
+        l.rules
+            .iter()
+            .all(|r| r.rule != "alliteration" || r.status == RuleStatus::Pass)
+    });
+    if !f_allit_ok {
+        return;
+    }
+
+    if four_pos * 2 > total {
+        // Predominantly 4 positions -> fornyrðislag.
+        if results[fi].verdict == Verdict::DoesNotFit {
+            results[fi].verdict = Verdict::Fits;
+            results[fi].assumptions.push(Assumption {
+                line_index: None,
+                code: "stanza_rhythm_fornyrdislag".to_owned(),
+                detail: format!(
+                    "Judged over the whole stanza: {four_pos}/{total} half-lines have 4 or fewer resolved positions (fornyrðislag)."
+                ),
+            });
+        }
+    } else if five_plus * 2 > total {
+        // Predominantly 5+ positions -> málaháttr.
+        if results[mi].verdict == Verdict::DoesNotFit {
+            results[mi].verdict = Verdict::Fits;
+            results[mi].assumptions.push(Assumption {
+                line_index: None,
+                code: "stanza_rhythm_malahattr".to_owned(),
+                detail: format!(
+                    "Judged over the whole stanza: {five_plus}/{total} half-lines have 5 or more resolved positions (málaháttr)."
+                ),
+            });
+        }
+    } else {
+        // Ambiguous stanza: return both!
+        let note = format!(
+            "Stanza is evenly balanced ({four_pos} four-position, {five_plus} five-plus-position half-lines); both fornyrðislag and málaháttr are returned."
+        );
+        for idx in [fi, mi] {
+            if results[idx].verdict == Verdict::DoesNotFit {
+                results[idx].verdict = Verdict::Fits;
+            }
+            results[idx].assumptions.push(Assumption {
+                line_index: None,
+                code: "stanza_ambiguous_fornyrdislag_malahattr".to_owned(),
+                detail: note.clone(),
+            });
+        }
+    }
+}
+
+fn prepare_line(lang: &CompiledLanguageRules, words: &[VerseWord]) -> Vec<PreparedWord> {
+    let mut out = Vec::with_capacity(words.len());
+    for (idx, w) in words.iter().enumerate() {
+        let cleaned = clean_word_text(&w.text);
+        let norm = normalise_word(lang, &cleaned);
+        let unstressed_group = lang.unstressed_word_map.get(&norm).cloned();
+        let stave = extract_verse_stave(lang, &norm);
+        let syllables = extract_word_syllables(lang, idx, &norm);
+        let ends_heavy_trochee = syllables.len() == 2 && syllables[0].is_long;
+        out.push(PreparedWord {
+            text: w.text.clone(),
+            norm,
+            pos: w.pos,
+            explicit_stress: w.stress,
+            unstressed_group,
+            stave,
+            syllables,
+            ends_heavy_trochee,
+        });
+    }
+    out
+}
+
+fn default_stressed_indices(
+    words: &[PreparedWord],
+    line_index: usize,
+    assumptions: &mut Vec<Assumption>,
+) -> Vec<usize> {
+    let mut stressed = Vec::new();
+    for (idx, w) in words.iter().enumerate() {
+        let (is_stressed, was_assumed) = w.base_stressed();
+        if is_stressed {
+            stressed.push(idx);
+            if was_assumed {
+                assumptions.push(Assumption {
+                    line_index: Some(line_index),
+                    code: "assumed_stressed".to_owned(),
+                    detail: format!(
+                        "No part of speech given for '{}'; assumed stressed.",
+                        w.text
+                    ),
+                });
+            }
+        }
+    }
+    stressed
+}
+
+fn count_line_positions(
+    lang: &CompiledLanguageRules,
+    words: &[PreparedWord],
+    allow_resolution_in_final_lift: bool,
+) -> (usize, usize, Vec<(String, String)>) {
+    let raw: usize = words.iter().map(|w| w.syllables.len()).sum();
+    let mut merged_savings = 0usize;
+    let mut merged_notes = Vec::new();
+
+    let mut i = 0usize;
+    while i + 1 < words.len() {
+        let pair = (words[i].norm.as_str(), words[i + 1].norm.as_str());
+        if let Some(merged) = lang
+            .merged_words
+            .iter()
+            .find(|r| r.0 == pair.0 && r.1 == pair.1)
+        {
+            merged_savings += 1;
+            merged_notes.push((
+                format!("{} {}", words[i].text, words[i + 1].text),
+                merged.2.clone(),
+            ));
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+
+    // Resolution: each light non-final syllable followed by an unstressed syllable inside a word
+    // may resolve to fill a single metrical position.
+    let mut resolved_savings = 0usize;
+    for (wi, w) in words.iter().enumerate() {
+        let is_last_word = wi + 1 == words.len();
+        let syl_len = w.syllables.len();
+        if syl_len >= 2 {
+            let mut s = 0usize;
+            while s + 1 < syl_len {
+                let is_final_pair = is_last_word && s + 2 == syl_len;
+                if is_final_pair && !allow_resolution_in_final_lift {
+                    s += 1;
+                    continue;
+                }
+                if !w.syllables[s].is_long {
+                    resolved_savings += 1;
+                    s += 2;
+                    continue;
+                }
+                s += 1;
+            }
+        }
+    }
+
+    let resolved = raw
+        .saturating_sub(merged_savings)
+        .saturating_sub(resolved_savings)
+        .max(1);
+    (raw, resolved, merged_notes)
+}
+
+fn record_merges(
+    line_index: usize,
+    merged: Vec<(String, String)>,
+    assumptions: &mut Vec<Assumption>,
+) {
+    for (from, to) in merged {
+        assumptions.push(Assumption {
+            line_index: Some(line_index),
+            code: "merged_words".to_owned(),
+            detail: format!("Treated '{from}' as merged enclitic '{to}' (1 fewer syllable)."),
+        });
+    }
+}
+
+fn find_best_line_rhyme(
+    lang: &CompiledLanguageRules,
+    words: &[PreparedWord],
+    rule: LineRhymeRule,
+    require_penultimate: bool,
+) -> (Option<RhymePair>, Option<String>) {
+    let mut all_sylls: Vec<&Syllable> = Vec::new();
+    for w in words {
+        for s in &w.syllables {
+            all_sylls.push(s);
+        }
+    }
+    if all_sylls.len() < 2 {
+        return (None, None);
+    }
+    let penult_idx = all_sylls.len() - 2;
+
+    let mut best: Option<(bool, bool, RhymePair, Option<String>)> = None;
+    for (ai, sa) in all_sylls.iter().enumerate() {
+        for (bi, sb) in all_sylls.iter().enumerate().skip(ai + 1) {
+            if sa.word_index == sb.word_index {
+                continue;
+            }
+            let Some((kind, eq_note)) = compare_verse_rhyme(lang, sa, sb) else {
+                continue;
+            };
+            let kind_ok = match rule {
+                LineRhymeRule::None => false,
+                LineRhymeRule::Half => kind == RhymeKind::Half,
+                LineRhymeRule::Full => kind == RhymeKind::Full,
+                LineRhymeRule::HalfOrFull => true,
+            };
+            if !kind_ok {
+                continue;
+            }
+            let is_penult = bi == penult_idx;
+            if require_penultimate && !is_penult {
+                continue;
+            }
+            let exact_vowel = eq_note.is_none();
+            let pair = RhymePair {
+                kind,
+                first_word_index: sa.word_index,
+                first_word: words[sa.word_index].text.clone(),
+                first_syllable: sa.syllable_in_word,
+                first_segment: format!("{}{}", sa.nucleus, sa.coda_raw),
+                second_word_index: sb.word_index,
+                second_word: words[sb.word_index].text.clone(),
+                second_syllable: sb.syllable_in_word,
+                second_segment: format!("{}{}", sb.nucleus, sb.coda_raw),
+                second_is_penultimate: is_penult,
+                used_vowel_equivalence: eq_note.is_some(),
+            };
+            let replace = match &best {
+                None => true,
+                Some((prev_penult, prev_exact, _, _)) => {
+                    (is_penult, exact_vowel) > (*prev_penult, *prev_exact)
+                }
+            };
+            if replace {
+                best = Some((is_penult, exact_vowel, pair, eq_note));
+            }
+        }
+    }
+
+    match best {
+        Some((_, _, pair, eq_note)) => (Some(pair), eq_note),
+        None => (None, None),
+    }
+}
+
+fn compare_verse_rhyme(
+    lang: &CompiledLanguageRules,
+    a: &Syllable,
+    b: &Syllable,
+) -> Option<(RhymeKind, Option<String>)> {
+    if !codas_match(
+        &a.coda_raw,
+        &b.coda_raw,
+        &lang.rhyme_ignored_suffix_consonants,
+        &lang.rhyme_ignored_glides,
+    ) {
+        return None;
+    }
+
+    if a.nucleus == b.nucleus {
+        return Some((RhymeKind::Full, None));
+    }
+
+    // Check early skaldic u-umlaut equivalences (e.g. a : ǫ, Sievers 1893 §60 Anm. 3, pp. 93-94).
+    for (set, note, source) in &lang.rhyme_vowel_equivalences {
+        if set.contains(&a.nucleus) && set.contains(&b.nucleus) {
+            return Some((RhymeKind::Full, Some(format!("{note} ({source})."))));
+        }
+    }
+
+    // Half rhyme requires a non-empty coda.
+    if !a.coda_raw.is_empty() && !b.coda_raw.is_empty() {
+        return Some((RhymeKind::Half, None));
+    }
+    None
+}
+
+fn codas_match(
+    c1: &str,
+    c2: &str,
+    ignored_suffixes: &BTreeSet<String>,
+    ignored_glides: &BTreeSet<String>,
+) -> bool {
+    let a = trim_trailing_chars(c1, ignored_glides);
+    let b = trim_trailing_chars(c2, ignored_glides);
+    if a == b {
+        return !a.is_empty();
+    }
+    let ac = collapse_geminates(&a);
+    let bc = collapse_geminates(&b);
+    if ac == bc {
+        return !ac.is_empty();
+    }
+
+    // Partial coda match: shorter coda must be non-empty prefix of longer coda, and every
+    // extra trailing consonant must be an ignorable inflectional/derivational suffix or glide
+    // (Sievers 1893, §60 Anm. 4, p. 94).
+    let (shorter, longer) = if ac.chars().count() <= bc.chars().count() {
+        (ac.as_str(), bc.as_str())
+    } else {
+        (bc.as_str(), ac.as_str())
+    };
+    if shorter.is_empty() {
+        return false;
+    }
+    if let Some(rest) = longer.strip_prefix(shorter) {
+        let mut buf = [0u8; 4];
+        return rest.chars().all(|ch| {
+            let s = ch.encode_utf8(&mut buf);
+            ignored_suffixes.contains(s) || ignored_glides.contains(s)
+        });
+    }
+    false
+}
+
+fn trim_trailing_chars(s: &str, drop_set: &BTreeSet<String>) -> String {
+    let mut chars: Vec<char> = s.chars().collect();
+    let mut buf = [0u8; 4];
+    while chars.len() > 1 {
+        if let Some(&last) = chars.last()
+            && drop_set.contains(last.encode_utf8(&mut buf))
+        {
+            chars.pop();
+            continue;
+        }
+        break;
+    }
+    chars.into_iter().collect()
+}
+
+fn collapse_geminates(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut prev: Option<char> = None;
+    for ch in s.chars() {
+        if prev != Some(ch) {
+            out.push(ch);
+            prev = Some(ch);
+        }
+    }
+    out
+}
+
+fn extract_verse_stave(lang: &CompiledLanguageRules, norm: &str) -> Option<Stave> {
+    let cleaned: String = norm
+        .split('-')
+        .next()
+        .unwrap_or(norm)
+        .chars()
+        .filter(|&c| c != '(' && c != ')')
+        .collect();
+    let mut stripped = strip_diacritics(&cleaned);
+    let mut first_ch = stripped.chars().next()?;
+
+    // In Old Norse, vowel-alliterating glides (such as `j`) always alliterate with vowels.
+    for glide in &lang.vowel_alliterating_glides_desc {
+        if let Some(after) = stripped.strip_prefix(glide.as_str())
+            && let Some(next_ch) = after.chars().next()
+            && is_vowel_base(lang, next_ch)
+        {
+            stripped = after.to_owned();
+            first_ch = next_ch;
+            break;
+        }
+    }
+
+    if !first_ch.is_alphabetic() {
+        return None;
+    }
+    if is_vowel_base(lang, first_ch) {
+        return Some(Stave::Vowel(first_ch.to_string()));
+    }
+    for cluster in &lang.self_alliterating_desc {
+        if stripped.starts_with(cluster.as_str()) {
+            return Some(Stave::Consonant(cluster.clone()));
+        }
+    }
+    for (cluster, mapped) in &lang.cluster_staves_desc {
+        if stripped.starts_with(cluster.as_str()) {
+            return Some(Stave::Consonant(mapped.clone()));
+        }
+    }
+    Some(Stave::Consonant(first_ch.to_string()))
+}
+
+fn extract_word_syllables(
+    lang: &CompiledLanguageRules,
+    word_index: usize,
+    norm: &str,
+) -> Vec<Syllable> {
+    let mut out = Vec::new();
+    let mut syll_idx = 0usize;
+
+    for part in norm.split('-').filter(|p| !p.is_empty()) {
+        let letters = first_token_letters(part);
+        let mut i = 0usize;
+        while i < letters.len() {
+            let base = strip_diacritics(&letters[i]);
+            if base.chars().count() == 1 && is_vowel_base_str(lang, &base) {
+                let mut n_end = i + 1;
+                // Check diphthong on exact NFC letters (keeping diacritics).
+                if let Some(diph) = match_diphthong_slice(&letters[i..], &lang.diphthongs_desc) {
+                    n_end = i + diph.chars().count();
+                }
+                let nucleus = letters[i..n_end].concat();
+                let mut c_end = n_end;
+                while c_end < letters.len() {
+                    let next_base = strip_diacritics(&letters[c_end]);
+                    if !letters[c_end].chars().any(char::is_alphabetic)
+                        || is_vowel_base_str(lang, &next_base)
+                    {
+                        break;
+                    }
+                    c_end += 1;
+                }
+                let coda_raw = letters[n_end..c_end].concat();
+                let is_long = n_end - i >= 2
+                    || lang.long_vowels.contains(&nucleus)
+                    || coda_raw.chars().count() >= 2;
+                out.push(Syllable {
+                    word_index,
+                    syllable_in_word: syll_idx,
+                    nucleus,
+                    coda_raw,
+                    is_long,
+                });
+                syll_idx += 1;
+                i = c_end;
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    // Fallback: if a word has no recognised vowel, still treat it as 1 syllable? No, skip empty.
+    out
+}
+
+fn count_word_syllables(lang: &CompiledLanguageRules, text: &str) -> usize {
+    let cleaned = clean_word_text(text);
+    let norm = normalise_word(lang, &cleaned);
+    extract_word_syllables(lang, 0, &norm).len().max(1)
+}
+
+fn has_internal_alliteration(words: &[PreparedWord]) -> bool {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut vowel_count = 0usize;
+    for w in words {
+        if let Some(s) = &w.stave {
+            match s {
+                Stave::Vowel(_) => {
+                    vowel_count += 1;
+                    if vowel_count >= 2 {
+                        return true;
+                    }
+                }
+                Stave::Consonant(c) => {
+                    if !seen.insert(c.clone()) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn staves_alliterate(a: &Stave, b: &Stave) -> bool {
+    match (a, b) {
+        (Stave::Vowel(_), Stave::Vowel(_)) => true,
+        (Stave::Consonant(ca), Stave::Consonant(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+fn format_stave(s: &Stave) -> String {
+    match s {
+        Stave::Vowel(v) => format!("vowel:{v}"),
+        Stave::Consonant(c) => c.clone(),
+    }
+}
+
+fn is_vowel_base(lang: &CompiledLanguageRules, ch: char) -> bool {
+    let mut buf = [0u8; 4];
+    let s = ch.encode_utf8(&mut buf);
+    lang.vowels.contains(s)
+}
+
+fn is_vowel_base_str(lang: &CompiledLanguageRules, s: &str) -> bool {
+    lang.vowels.contains(s)
+}
+
+fn match_diphthong_slice<'a>(letters: &[String], diphthongs_desc: &'a [String]) -> Option<&'a str> {
+    for diph in diphthongs_desc {
+        let len = diph.chars().count();
+        if letters.len() >= len {
+            let matched = letters.iter().take(len).zip(diph.chars()).all(|(l, t)| {
+                let mut buf = [0u8; 4];
+                l == t.encode_utf8(&mut buf)
+            });
+            if matched {
+                return Some(diph.as_str());
+            }
+        }
+    }
+    None
+}
+
+fn clean_word_text(text: &str) -> String {
+    let trimmed = text.trim();
+    trimmed
+        .trim_matches(|c: char| {
+            !c.is_alphanumeric() && c != '-' && !('\u{0300}'..='\u{036F}').contains(&c)
+        })
+        .to_owned()
+}
+
+fn normalise_word(lang: &CompiledLanguageRules, word: &str) -> String {
+    let body = word.strip_prefix('*').unwrap_or(word);
+    let lowered = body.nfc().collect::<String>().to_lowercase();
+    let mut out = String::with_capacity(lowered.len());
+    let mut idx = 0usize;
+    while let Some(ch) = lowered[idx..].chars().next() {
+        let slice = &lowered[idx..];
+        let mut replaced = false;
+        for (from, to) in &lang.normalise_desc {
+            if slice.starts_with(from.as_str()) {
+                out.push_str(to);
+                idx += from.len();
+                replaced = true;
+                break;
+            }
+        }
+        if !replaced {
+            out.push(ch);
+            idx += ch.len_utf8();
+        }
+    }
+    out
+}
+
+#[allow(dead_code)]
+fn _unused_types_guard(_: &BTreeMap<String, String>) {}
