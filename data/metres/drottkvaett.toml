@@ -1,0 +1,56 @@
+format_version = 1
+id = "drottkvaett"
+name = "Dróttkvætt"
+description = "Skaldic court metre of eight six-position lines with trochaic endings, two staves in odd lines, head stave on the first stress of even lines, half rhyme in odd lines, and full rhyme in even lines."
+period = "old_norse"
+native_languages = ["non"]
+review = "pending"
+review_note = "Pending verification against Gade (1995) and Myrvoll (2016) before release."
+stanza_lines = 8
+allow_extra_full_lines = false
+judge_rhythm_in_early_languages = true
+sources = [
+  "Finnur Jónsson 1892, pp. 28, 45",
+  "Sievers 1893, §60, pp. 93-95",
+  "Frog 2023, pp. 20-21, 23",
+  "O'Donoghue 2023",
+  "Pettit 2023, pp. 3-4",
+]
+
+[[lines]]
+role = "on_verse"
+min_stresses = 2
+max_stresses = 4
+min_positions = 6
+max_positions = 6
+min_staves = 2
+max_staves = 2
+head_stave_first_stress = false
+rhyme = "half_or_full"
+rhyme_missing_severity = "close"
+rhyme_second_penultimate = true
+rhyme_source = "Finnur Jónsson 1892, pp. 28, 45; Frog 2023, p. 23; Sievers 1893, §60, pp. 93-94"
+cadence = "trochaic"
+cadence_source = "Frog 2023, p. 20; O'Donoghue 2023"
+allow_resolution_in_final_lift = false
+rhythm_source = "Frog 2023, p. 20; Finnur Jónsson 1892, p. 45"
+stave_source = "Finnur Jónsson 1892, p. 45; O'Donoghue 2023"
+
+[[lines]]
+role = "off_verse"
+min_stresses = 2
+max_stresses = 4
+min_positions = 6
+max_positions = 6
+min_staves = 1
+max_staves = 1
+head_stave_first_stress = true
+rhyme = "full"
+rhyme_missing_severity = "miss"
+rhyme_second_penultimate = true
+rhyme_source = "Sievers 1893, §60, pp. 93-94; Finnur Jónsson 1892, p. 45; Frog 2023, pp. 20-21"
+cadence = "trochaic"
+cadence_source = "Frog 2023, p. 20; O'Donoghue 2023"
+allow_resolution_in_final_lift = false
+rhythm_source = "Frog 2023, p. 20; Finnur Jónsson 1892, p. 45"
+stave_source = "Finnur Jónsson 1892, p. 45; O'Donoghue 2023"

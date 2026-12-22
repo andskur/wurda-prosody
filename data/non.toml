@@ -1,0 +1,126 @@
+# Old Norse prosody rules for normalised spelling.
+# Sources verified in docs/verse.md.
+
+format_version = 1
+language = "non"
+
+vowels = ["a", "e", "i", "o", "u", "y", "æ", "ø", "œ", "ǫ"]
+long_vowels = ["á", "é", "í", "ó", "ú", "ý", "æ", "œ", "ǿ", "ǭ"]
+diphthongs = ["au", "ei", "ey"]
+self_alliterating_clusters = ["sp", "st", "sk"]
+verb_prefixes = []
+other_prefixes = []
+min_remainder_len = 3
+norse_lost_initial = ["j"]
+vowel_alliterating_glides = ["j"]
+rhyme_ignored_suffix_consonants = ["r", "s", "t", "ð", "þ"]
+rhyme_ignored_glides = ["j", "v"]
+
+[normalise]
+"ö" = "ǫ"
+"ǿ" = "œ"
+"ǣ" = "æ"
+"ą̄" = "á"
+"ą" = "a"
+"ā" = "á"
+"ē" = "é"
+"ī" = "í"
+"ō" = "ó"
+"ū" = "ú"
+"ʀ" = "r"
+"ƀ" = "b"
+"đ" = "d"
+"ð" = "ð"
+"þ" = "þ"
+"v" = "v"
+"æi" = "ei"
+"iau" = "jau"
+
+[length_strip]
+"á" = "a"
+"é" = "e"
+"í" = "i"
+"ó" = "o"
+"ú" = "u"
+"ý" = "y"
+"ǭ" = "ǫ"
+"ǿ" = "ø"
+
+[cluster_staves]
+"hv" = "h"
+"hw" = "h"
+"hl" = "h"
+"hr" = "h"
+"hn" = "h"
+"kv" = "k"
+"kw" = "k"
+
+[[rhyme_vowel_equivalences]]
+vowels = ["a", "ǫ"]
+source = "Sievers 1893, §60 Anm. 3, pp. 93-94"
+note = "a and ǫ matched as full rhyme under early skaldic u-umlaut usage"
+
+[[rhyme_vowel_equivalences]]
+vowels = ["á", "ǭ"]
+source = "Sievers 1893, §60 Anm. 3, pp. 93-94"
+note = "á and ǭ matched as full rhyme under early skaldic u-umlaut usage"
+
+[[unstressed_word_groups]]
+group = "pronouns_and_determiners"
+source = "Sievers 1893, §27, pp. 45-46"
+words = ["ek", "mik", "mér", "mín", "þú", "þik", "þér", "þín", "hann", "hon", "hánum", "honum", "henni", "hans", "hennar", "þat", "þess", "því", "þeir", "þær", "þau", "þeim", "þeirra", "sá", "sú", "sás", "sús", "hinns", "hinn", "hin", "hit", "it", "en", "in", "inn", "er", "es", "sér", "sik", "sín", "sínn", "sínum", "þeimsi", "þessum", "þessi", "þessa", "vér", "oss", "ér", "yðr", "okkr", "ykkr"]
+
+[[unstressed_word_groups]]
+group = "prepositions"
+source = "Sievers 1893, §28, p. 46"
+words = ["á", "af", "at", "eða", "eptir", "frá", "fyr", "fyrir", "í", "með", "ór", "til", "um", "und", "undir", "við", "yfir"]
+
+[[unstressed_word_groups]]
+group = "pronominal_adverbs"
+source = "Sievers 1893, §26.3, p. 45"
+words = ["þar", "hér", "þá", "nú", "svá"]
+
+[[unstressed_word_groups]]
+group = "conjunctions_and_particles"
+source = "Sievers 1893, §28, p. 46"
+words = ["ok", "en", "enn", "ef", "né", "at", "þó", "nema", "sem", "er", "es", "þvít", "svát", "þótt", "heldr", "of", "um", "ub"]
+
+[[unstressed_word_groups]]
+group = "auxiliaries"
+source = "Sievers 1893, §25, pp. 44-45"
+words = ["er", "es", "em", "est", "ert", "váru", "var", "vas", "vara", "mun", "munat", "muntu", "skal", "skulu", "kann", "má", "hefir", "hefi", "hafði", "sé", "vildi"]
+
+[[merged_words]]
+forms = ["sá", "er"]
+merged = "sás"
+source = "Finnur Jónsson 1892, p. 23; Sievers 1893, §60 Anm. 4, p. 94"
+
+[[merged_words]]
+forms = ["sá", "es"]
+merged = "sás"
+source = "Finnur Jónsson 1892, p. 23; Sievers 1893, §60 Anm. 4, p. 94"
+
+[[merged_words]]
+forms = ["sú", "er"]
+merged = "sús"
+source = "Finnur Jónsson 1892, p. 23"
+
+[[merged_words]]
+forms = ["þat", "er"]
+merged = "þats"
+source = "Finnur Jónsson 1892, p. 23"
+
+[[merged_words]]
+forms = ["því", "at"]
+merged = "þvít"
+source = "Finnur Jónsson 1892, p. 23"
+
+[[merged_words]]
+forms = ["svá", "at"]
+merged = "svát"
+source = "Finnur Jónsson 1892, p. 23; Sievers 1893, §60 Anm. 4, p. 94"
+
+[[merged_words]]
+forms = ["þó", "at"]
+merged = "þótt"
+source = "Finnur Jónsson 1892, p. 23"

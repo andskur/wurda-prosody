@@ -52,7 +52,7 @@ Word-class stress priority follows Sievers' account of Germanic sentence accent 
 1. Nouns, adjectives, and main lexical stems normally carry primary stress (Sievers 1893, §22-24, pp. 42-44).
 2. Finite verbs are subordinated to nouns in the same clause when placed together, though verbs can carry stress and alliteration in coordination or when no heavier word precedes them (Sievers 1893, §25, pp. 44-45). When a finite verb carries a stave in a Germanic long line (as in Tjurkö 1, `DR IK184`, *wurte runoz / an walhakurne*), the checker accepts it and records an informational note that a verb carries the stave.
 3. Pronouns and pronominal adjectives tend to be unstressed (enclitic), but can receive rhetorical emphasis and carry a stave ahead of a noun when the line requires it (Sievers 1893, §27, pp. 45-46).
-4. Prepositions, conjunctions, and particles are normally proclitic or enclitic and fall into unstressed dips, though they can occasionally take stress (Sievers 1893, §28, p. 46).
+4. Prepositions, conjunctions, and particles are normally proclitic or enclitic and fall into unstressed dips, though they can occasionally take stress (Sievers 1893, §28, p. 46). Pronominal adverbs of place and time (such as *þar*, *hér*, *þá*, *nú*, *svá*) are likewise treated as unstressed enclitics (Sievers 1893, §26.3, p. 45).
 
 In the checker, stress is determined in this order:
 
@@ -67,7 +67,7 @@ If a line lacks enough staves among strongly stressed words, a pronoun, particle
 
 Syllable counting is based on the vowel and diphthong nuclei of each language's normalised spelling:
 
-- **Old Norse (`non`) vowels:** short `a`, `e`, `i`, `o`, `u`, `y`, `ǫ`, `ø`; long `á`, `é`, `í`, `ó`, `ú`, `ý`, `æ`, `œ`, `ǿ`, `ǭ` (also accepting `ö` normalised to `ǫ` or `ø` carefully without merging distinct etymologies where marked).
+- **Old Norse (`non`) vowels:** short `a`, `e`, `i`, `o`, `u`, `y`, `ǫ`, `ø`; long `á`, `é`, `í`, `ó`, `ú`, `ý`, `æ`, `œ`, `ǿ`, `ǭ`. In modernised Icelandic spellings, `ö` is normalised to `ǫ` (keeping `ø` distinct where editions mark it). For Runic Norse normalised transcriptions (Nordström 2023, pp. 17-18; Brate 1911, pp. 233-236), macrons `ā`, `ē`, `ī`, `ō`, `ū`, `ǣ`, `ą̄` map to `á`, `é`, `í`, `ó`, `ú`, `æ`, `á`; nasal `ą` maps to `a`; `ʀ` maps to `r`; `ƀ` to `b`; `đ` to `d`; `æi` to `ei`; and `iau` to `jau`.
 - **Old Norse (`non`) diphthongs:** `au`, `ei`, `ey`.
 - **Proto-Germanic (`gem-pro`) vowels:** short `a`, `e`, `i`, `o`, `u`, `ą`, `į`, `ų`, `ǫ`; long `ā`, `ē`, `ī`, `ō`, `ū`, `ê`, `ô`, `ǭ`, `ą̄`, `į̄`, `ų̄`, `ǫ̂`.
 - **Proto-Germanic (`gem-pro`) diphthongs:** `ai`, `au`, `eu`, `iu`.
@@ -106,16 +106,16 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 
 - **Period:** Old Norse (Eddic narrative metre).
 - **Structure:** Normally four long lines (eight half-lines) per stanza (Pettit 2023, p. 3; Frog 2024, p. 10).
-- **Positions and stresses:** Two stressed positions and four metrical positions per half-line (after resolution) (Frog 2023, p. 10 n. 6; Frog 2024, p. 10).
+- **Positions and stresses:** Two stressed positions (occasionally up to three with secondary stress) and normally four metrical positions per half-line after resolution (Frog 2023, p. 10 n. 6; Frog 2024, p. 10). Minority three- and five-position half-lines also occur in *fornyrðislag* stanzas (Sievers 1893, §45.2-4, p. 68).
 - **Alliteration:** Each long line obeys the long-line stave rule: head stave on the first stress of the off-verse, matching one or both stresses in the on-verse, and not normally on the fourth stress (Pettit 2023, p. 20 n. 26; Frog 2024, p. 10).
-- **Stanza disambiguation:** Judged across the whole stanza alongside *málaháttr*. If a stanza or fragment cannot be told apart between `fornyrdislag` and `málaháttr`, both are returned.
+- **Stanza disambiguation:** Judged across the whole stanza alongside *málaháttr* (Sievers 1893, §52, pp. 78-79). *Fornyrðislag* requires that at least half of resolved half-lines have four or fewer positions. When a stanza is evenly balanced (half at four or fewer, half at five or more), both `fornyrdislag` and `malahattr` pass independently and carry an ambiguity note. Each verdict is computed from the metre's own rule alone, regardless of whether other metres are checked.
 
 ### 3. Málaháttr (`malahattr`)
 
 - **Period:** Old Norse (Eddic speech metre).
 - **Structure:** Normally four long lines (eight half-lines) per stanza, with each long line obeying the same stave rule as *fornyrðislag* (Sievers 1893, §49, p. 71; Pettit 2023, p. 3).
-- **Positions and stresses:** Two stressed positions and at least five metrical positions per half-line (after resolution) (Pettit 2023, p. 3; Finnur Jónsson 1892, p. 42; Frog 2023, p. 10 n. 6).
-- **Stanza disambiguation:** Because individual lines can overlap in length with *fornyrðislag* (Sievers 1893, §52, p. 79), *fornyrðislag* and *málaháttr* are judged over the whole stanza.
+- **Positions and stresses:** Two stressed positions (up to four words with secondary stress) and normally five or more metrical positions per half-line after resolution, with no upper cap (Pettit 2023, p. 3; Finnur Jónsson 1892, p. 42; Frog 2023, p. 10 n. 6). Occasional four-position half-lines are attested in *Atlamál* (Sievers 1893, §49.3, p. 72).
+- **Stanza disambiguation:** Because individual lines can overlap in length with *fornyrðislag* (Sievers 1893, §52, pp. 78-79), *málaháttr* requires that at least half of resolved half-lines have five or more positions. This verdict is independent of whether other metres are checked.
 
 ### 4. Ljóðaháttr (`ljodahattr`)
 
@@ -170,13 +170,15 @@ Rules intentionally omitted because no opened source confirmed their exact algor
 
 Texts used in `wurda-prosody` tests come from out-of-copyright public-domain editions or openly licensed CC BY sources. Pettit (2023) is licensed **CC BY-NC 4.0**, so it is cited for rules only and its Old Norse poem texts are not copied into the MPL-2.0 repository. Data from Rundata (ODbL) stays out of `wurda-prosody` and lives in `wurda` integration tests where the inscriptions pack is already used.
 
-- **Vǫluspá 3, Hávamál 77, Atlamál 1:** Sophus Bugge (ed.), *Norrœn fornkvæði* (Christiania: P. T. Malling, 1867). Public domain.
+- **Vǫluspá 3 (p. 1), Hávamál 77 (pp. 51-52), Atlamál 1 (p. 292):** Sophus Bugge (ed.), *Norrœn fornkvæði* (Christiania: P. T. Malling, 1867). Public domain.
 - **Háttatal 1 (first half):** Eduard Sievers, *Altgermanische Metrik* (Halle: Max Niemeyer, 1893), §60, p. 93. Public domain.
+- **Eggja stone (N KJ101), sections C-1 and C-2:** Edith Marold, "Vers oder nicht Vers?" (*Futhark* 2, 2011 [published 2012]), pp. 92-93. Open access via DiVA.
 - **Karlevi stone (Öl 1):** Heather O'Donoghue, "The Karlevi runestone", *Manuscript and Text Cultures* 2(1) (2023), CC BY-SA 4.0, cross-checked against Sven Söderberg and Erik Brate, *Ölands runinskrifter* (1900-1906, public domain).
-- **Rök stone (Ög 136), Theodoric stanza:** Jackie Nordström, "Rökstenen som visdomsdikt", *Arkiv för nordisk filologi* 138 (2023), pp. 17-18 (citing the traditional reading of lines 9-11).
+- **Rök stone (Ög 136), Theodoric stanza:** Jackie Nordström, "Rökstenen som visdomsdikt", *Arkiv för nordisk filologi* 138 (2023), pp. 17-18 (delayed open access via Lund University Open Journals; quoting the traditional reading established in Bugge 1910, p. 242 and Brate 1911, pp. 233-236, public domain).
 
 ## Bibliography
 
+- **Brate, Erik (1911-1918).** *Östergötlands runinskrifter* (*Sveriges runinskrifter* 2). Stockholm: Kungl. Vitterhets Historie och Antikvitets Akademien. Public domain.
 - **Bugge, Sophus (ed.) (1867).** *Norrœn fornkvæði*. Christiania: P. T. Malling. Public domain via Internet Archive: https://archive.org/details/norrnfornkviisl00eddagoog
 - **Finnur Jónsson (1892).** *Stutt íslenzk bragfræði*. Copenhagen: S. L. Möller. Public domain via Internet Archive: https://archive.org/details/stuttslenzkbrag00jngoog
 - **Frog (2023).** "Rhyme in *dróttkvætt*, from Old Germanic Inheritance to Contemporary Poetic Ecology I: Overview and Argument." *Studia Metrica et Poetica* 10(1): 7-35. DOI: https://doi.org/10.12697/smp.2023.10.1.01

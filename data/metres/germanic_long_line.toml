@@ -1,0 +1,45 @@
+format_version = 1
+id = "germanic_long_line"
+name = "Germanic long line"
+description = "Two half-lines linked by alliteration across a caesura. For early runic and Proto-Germanic texts, only alliteration is judged."
+period = "proto_germanic"
+native_languages = ["gem-pro", "non"]
+review = "checked"
+stanza_lines = 2
+allow_extra_full_lines = false
+judge_rhythm_in_early_languages = false
+sources = [
+  "Sievers 1893, §18.1, p. 36",
+  "Marold 2011, pp. 74-75, 86",
+  "Pettit 2023, p. 20 n. 26",
+]
+
+[[lines]]
+role = "on_verse"
+min_stresses = 1
+max_stresses = 3
+min_positions = 2
+max_positions = 8
+min_staves = 1
+max_staves = 2
+head_stave_first_stress = false
+rhyme = "none"
+cadence = "any"
+allow_resolution_in_final_lift = true
+rhythm_source = "Marold 2011, pp. 74-75, 86"
+stave_source = "Sievers 1893, §18.1, p. 36; Pettit 2023, p. 20 n. 26"
+
+[[lines]]
+role = "off_verse"
+min_stresses = 1
+max_stresses = 3
+min_positions = 2
+max_positions = 8
+min_staves = 1
+max_staves = 1
+head_stave_first_stress = true
+rhyme = "none"
+cadence = "any"
+allow_resolution_in_final_lift = true
+rhythm_source = "Marold 2011, pp. 74-75, 86"
+stave_source = "Sievers 1893, §18.1, p. 36; Pettit 2023, p. 20 n. 26"

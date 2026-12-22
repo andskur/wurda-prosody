@@ -33,7 +33,11 @@ fn build_pack(
 }
 
 fn valid_payload_bytes(languages: Vec<LanguageRulesFile>) -> Vec<u8> {
-    postcard::to_stdvec(&RulePackPayload { languages }).expect("serialize test payload")
+    postcard::to_stdvec(&RulePackPayload {
+        languages,
+        metres: Vec::new(),
+    })
+    .expect("serialize test payload")
 }
 
 fn default_lang(code: &str, format_version: u16) -> LanguageRulesFile {
@@ -44,6 +48,7 @@ fn default_lang(code: &str, format_version: u16) -> LanguageRulesFile {
             .into_iter()
             .map(str::to_owned)
             .collect(),
+        long_vowels: Vec::new(),
         diphthongs: vec!["ai", "au", "eu", "iu"]
             .into_iter()
             .map(str::to_owned)
@@ -59,28 +64,38 @@ fn default_lang(code: &str, format_version: u16) -> LanguageRulesFile {
         other_prefixes: vec!["ga".to_owned()],
         min_remainder_len: 3,
         norse_lost_initial: vec!["j".to_owned()],
+        vowel_alliterating_glides: Vec::new(),
+        rhyme_ignored_suffix_consonants: Vec::new(),
+        rhyme_ignored_glides: Vec::new(),
+        rhyme_vowel_equivalences: Vec::new(),
+        unstressed_word_groups: Vec::new(),
+        merged_words: Vec::new(),
     }
 }
 
 #[test]
 fn builtin_loads_and_lists_gem_pro() {
     let prosody = Prosody::builtin();
-    assert_eq!(prosody.rule_pack_version(), "2026.12.2");
-    assert_eq!(prosody.languages(), vec!["gem-pro"]);
+    assert_eq!(prosody.rule_pack_version(), "2026.12.3");
+    assert_eq!(prosody.languages(), vec!["gem-pro", "non"]);
+    assert_eq!(prosody.metres().len(), 6);
 }
 
 #[test]
 fn from_rule_pack_round_trips_builtin_bytes() {
     let prosody = Prosody::from_rule_pack(BUILTIN_RULE_PACK).expect("valid builtin pack");
-    assert_eq!(prosody.rule_pack_version(), "2026.12.2");
-    assert_eq!(prosody.languages(), vec!["gem-pro"]);
+    assert_eq!(prosody.rule_pack_version(), "2026.12.3");
+    assert_eq!(prosody.languages(), vec!["gem-pro", "non"]);
 
     let decoded = decode_rule_pack(BUILTIN_RULE_PACK).expect("decode builtin pack");
     assert_eq!(decoded.format_major, RULE_PACK_FORMAT_MAJOR);
+    assert_eq!(decoded.format_major, 2);
     assert_eq!(decoded.format_minor, RULE_PACK_FORMAT_MINOR);
-    assert_eq!(decoded.content_version, "2026.12.2");
-    assert_eq!(decoded.payload.languages.len(), 1);
+    assert_eq!(decoded.content_version, "2026.12.3");
+    assert_eq!(decoded.payload.languages.len(), 2);
     assert_eq!(decoded.payload.languages[0].language, "gem-pro");
+    assert_eq!(decoded.payload.languages[1].language, "non");
+    assert_eq!(decoded.payload.metres.len(), 6);
 }
 
 #[test]
@@ -142,19 +157,22 @@ fn decode_rule_pack_rejects_every_truncation_and_trailing_bytes() {
 fn decode_rule_pack_rejects_header_and_size_errors() {
     let payload = valid_payload_bytes(vec![default_lang("gem-pro", DATA_FORMAT_VERSION)]);
 
-    // Wrong format_major
-    let bad_major = build_pack(
-        RULE_PACK_MAGIC,
-        RULE_PACK_FORMAT_MAJOR + 1,
-        RULE_PACK_FORMAT_MINOR,
-        b"2026.12.2",
-        &payload,
-        None,
-    );
-    let err = decode_rule_pack(&bad_major).expect_err("wrong major");
-    assert!(
-        matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("format_major"))
-    );
+    // Wrong format_major (old v1, v3, unknown v99)
+    for bad_ver_num in [1u16, RULE_PACK_FORMAT_MAJOR + 1, 99] {
+        let bad_major = build_pack(
+            RULE_PACK_MAGIC,
+            bad_ver_num,
+            RULE_PACK_FORMAT_MINOR,
+            b"2026.12.3",
+            &payload,
+            None,
+        );
+        let err = decode_rule_pack(&bad_major).expect_err("wrong major");
+        assert!(
+            matches!(err, ProsodyError::RulePack { ref detail } if detail.contains("format_major")),
+            "major {bad_ver_num}: {err}"
+        );
+    }
 
     // content_version_len == 0
     let zero_ver = build_pack(

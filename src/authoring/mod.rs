@@ -8,11 +8,12 @@ use jsonschema::{Draft, JSONSchema};
 use serde::Deserialize;
 
 use crate::error::ProsodyError;
-use crate::model::{LanguageRulesFile, PackMetadataFile, RulePackPayload};
+use crate::model::{LanguageRulesFile, MetreRulesFile, PackMetadataFile, RulePackPayload};
 use crate::rulepack::{encode_rule_pack, validate_payload};
 
 const SCHEMA_PACK: &str = include_str!("../../schemas/pack.schema.json");
 const SCHEMA_LANGUAGE: &str = include_str!("../../schemas/language.schema.json");
+const SCHEMA_METRE: &str = include_str!("../../schemas/metre.schema.json");
 
 /// Kind of prosody authoring data file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub enum FileKind {
     Pack,
     /// Per-language prosody rules (`<lang>.toml`).
     Language,
+    /// Declarative metre definition (`metres/<id>.toml`).
+    Metre,
 }
 
 impl FileKind {
@@ -28,6 +31,7 @@ impl FileKind {
         match self {
             Self::Pack => SCHEMA_PACK,
             Self::Language => SCHEMA_LANGUAGE,
+            Self::Metre => SCHEMA_METRE,
         }
     }
 }
@@ -105,7 +109,13 @@ pub fn parse_language(file: &str, toml_src: &str) -> Result<LanguageRulesFile, A
     parse_and_validate(FileKind::Language, file, toml_src)
 }
 
-/// Loads all language rule files from `data_dir` and compiles a `WURDAPP\0` binary rule pack.
+/// Parses and validates a metre definition TOML file against `schemas/metre.schema.json`.
+pub fn parse_metre(file: &str, toml_src: &str) -> Result<MetreRulesFile, AuthoringError> {
+    parse_and_validate(FileKind::Metre, file, toml_src)
+}
+
+/// Loads all language rule files and optional `metres/*.toml` files from `data_dir` and compiles
+/// a `WURDAPP\0` binary rule pack.
 pub fn compile_rule_pack_from_dir(
     data_dir: &Path,
     content_version: &str,
@@ -114,7 +124,8 @@ pub fn compile_rule_pack_from_dir(
         .map_err(|err| AuthoringError::new(AuthoringErrorKind::Io, "data", "dir", err.to_string()))?
         .filter_map(|res| res.ok().map(|e| e.path()))
         .filter(|path| {
-            path.extension().and_then(|s| s.to_str()) == Some("toml")
+            path.is_file()
+                && path.extension().and_then(|s| s.to_str()) == Some("toml")
                 && path.file_name().and_then(|s| s.to_str()) != Some("pack.toml")
         })
         .collect::<Vec<_>>();
@@ -159,7 +170,65 @@ pub fn compile_rule_pack_from_dir(
     }
     languages.sort_by(|a, b| a.language.cmp(&b.language));
 
-    let payload = RulePackPayload { languages };
+    let mut metres = Vec::new();
+    let metres_dir = data_dir.join("metres");
+    if metres_dir.is_dir() {
+        let mut metre_entries = fs::read_dir(&metres_dir)
+            .map_err(|err| {
+                AuthoringError::new(
+                    AuthoringErrorKind::Io,
+                    "data/metres",
+                    "dir",
+                    err.to_string(),
+                )
+            })?
+            .filter_map(|res| res.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("toml")
+            })
+            .collect::<Vec<_>>();
+        metre_entries.sort();
+
+        for path in metre_entries {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("metre.toml")
+                .to_owned();
+            let src = fs::read_to_string(&path).map_err(|err| {
+                AuthoringError::new(
+                    AuthoringErrorKind::Io,
+                    name.clone(),
+                    "file",
+                    err.to_string(),
+                )
+            })?;
+            let parsed = parse_metre(&name, &src)?;
+            let stem = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+                AuthoringError::new(
+                    AuthoringErrorKind::Integrity,
+                    name.clone(),
+                    "id",
+                    "metre file name must have a UTF-8 stem",
+                )
+            })?;
+            if stem != parsed.id {
+                return Err(AuthoringError::new(
+                    AuthoringErrorKind::Integrity,
+                    name,
+                    "id",
+                    format!(
+                        "filename stem '{}' does not match metre id '{}'",
+                        stem, parsed.id
+                    ),
+                ));
+            }
+            metres.push(parsed);
+        }
+    }
+    metres.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let payload = RulePackPayload { languages, metres };
     validate_payload(&payload).map_err(|(field, msg)| {
         AuthoringError::new(AuthoringErrorKind::Integrity, "data", field, msg)
     })?;

@@ -1,0 +1,46 @@
+format_version = 1
+id = "malahattr"
+name = "Málaháttr"
+description = "Eddic speech metre of four long lines (eight half-lines) per stanza, with two stresses and five or more metrical positions per half-line."
+period = "old_norse"
+native_languages = ["non"]
+review = "checked"
+stanza_lines = 8
+allow_extra_full_lines = false
+judge_rhythm_in_early_languages = true
+group_with = "fornyrdislag"
+stanza_rhythm = "predominantly_five_plus"
+sources = [
+  "Sievers 1893, §49, pp. 71-72; §52, pp. 78-79",
+  "Finnur Jónsson 1892, p. 42",
+  "Pettit 2023, p. 3; p. 20 n. 26",
+  "Frog 2023, p. 10 n. 6",
+]
+
+[[lines]]
+role = "on_verse"
+min_stresses = 2
+max_stresses = 4
+min_positions = 4
+min_staves = 1
+max_staves = 2
+head_stave_first_stress = false
+rhyme = "none"
+cadence = "any"
+allow_resolution_in_final_lift = true
+rhythm_source = "Sievers 1893, §49.3, p. 72; Pettit 2023, p. 3; Finnur Jónsson 1892, p. 42; Frog 2023, p. 10 n. 6"
+stave_source = "Pettit 2023, p. 20 n. 26"
+
+[[lines]]
+role = "off_verse"
+min_stresses = 2
+max_stresses = 4
+min_positions = 4
+min_staves = 1
+max_staves = 1
+head_stave_first_stress = true
+rhyme = "none"
+cadence = "any"
+allow_resolution_in_final_lift = true
+rhythm_source = "Sievers 1893, §49.3, p. 72; Pettit 2023, p. 3; Finnur Jónsson 1892, p. 42; Frog 2023, p. 10 n. 6"
+stave_source = "Pettit 2023, p. 20 n. 26"

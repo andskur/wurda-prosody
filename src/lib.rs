@@ -7,19 +7,28 @@ pub mod error;
 pub mod model;
 mod prosody;
 pub mod rulepack;
+pub mod verse;
 
 #[cfg(feature = "authoring")]
 pub mod authoring;
 
 pub use error::ProsodyError;
 pub use model::{
-    DATA_FORMAT_VERSION, LanguageRulesFile, PackMetadataFile, ProsodyOptions, RhymeKind, Rime,
-    RulePackPayload, Stave, Stressed,
+    CadenceRule, DATA_FORMAT_VERSION, LanguageRulesFile, LineRhymeRule, LineRole, MergedWordRule,
+    MetreLineRule, MetrePeriod, MetreRulesFile, MissingRhymeSeverity, PackMetadataFile,
+    ProsodyOptions, ReviewStatus, RhymeEquivalenceGroup, RhymeKind, Rime, RulePackPayload, Stave,
+    Stressed, UnstressedWordGroup,
 };
 pub use prosody::{BUILTIN_RULE_PACK, Prosody};
 pub use rulepack::{
     DecodedRulePack, MAX_CONTENT_VERSION_LEN, MAX_RULE_PACK_PAYLOAD_BYTES, RULE_PACK_FORMAT_MAJOR,
     RULE_PACK_FORMAT_MINOR, RULE_PACK_MAGIC, decode_rule_pack,
+};
+pub use verse::{
+    Assumption, DivisionMode, LineAnalysis, MAX_AUTO_DIVISION_STATES, MAX_VERSE_CHARS,
+    MAX_VERSE_LINES, MAX_VERSE_WORDS, MetreResult, MetreSummary, RhymePair, RuleOutcome,
+    RuleStatus, StaveOccurrence, StressMark, UsageLabel, Verdict, VerseCheckResult, VerseInput,
+    VerseWord, WordPos,
 };
 
 /// Returns the crate version string.

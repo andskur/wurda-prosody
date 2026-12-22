@@ -373,7 +373,7 @@ fn errors_none_returns_and_punctuation_guards() {
     let p = engine();
     let opts = ProsodyOptions::default();
     let bad = Stressed {
-        language: "non".to_owned(),
+        language: "xx-unknown".to_owned(),
         remainder: "harjaz".to_owned(),
         skipped_prefix: None,
     };
@@ -383,7 +383,7 @@ fn errors_none_returns_and_punctuation_guards() {
     };
 
     assert!(matches!(
-        p.stressed_part("non", "harjaz", false, opts, |_| false),
+        p.stressed_part("xx-unknown", "harjaz", false, opts, |_| false),
         Err(ProsodyError::UnknownLanguage { .. })
     ));
     assert!(matches!(
@@ -395,7 +395,7 @@ fn errors_none_returns_and_punctuation_guards() {
         Err(ProsodyError::UnknownLanguage { .. })
     ));
     assert!(matches!(
-        p.rhymes("non", &r, &r, RhymeKind::Full, opts),
+        p.rhymes("xx-unknown", &r, &r, RhymeKind::Full, opts),
         Err(ProsodyError::UnknownLanguage { .. })
     ));
 
@@ -492,7 +492,7 @@ fn root_key_extraction_and_guards() {
     assert_eq!(p.root_key(&hyphen_coda).expect("ok").as_deref(), Some("ar"));
 
     let bad = Stressed {
-        language: "non".to_owned(),
+        language: "xx-unknown".to_owned(),
         remainder: "harjaz".to_owned(),
         skipped_prefix: None,
     };
@@ -611,7 +611,7 @@ fn same_root_matching_and_directionality() {
     assert!(!p.same_root(&karjana, &kara).expect("ok"));
 
     let bad = Stressed {
-        language: "non".to_owned(),
+        language: "xx-unknown".to_owned(),
         remainder: "harjaz".to_owned(),
         skipped_prefix: None,
     };

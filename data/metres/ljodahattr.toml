@@ -1,0 +1,63 @@
+format_version = 1
+id = "ljodahattr"
+name = "Ljóðaháttr"
+description = "Eddic wisdom and dialogue metre of two half-stanzas, each pairing a long line with a self-alliterating full line."
+period = "old_norse"
+native_languages = ["non"]
+review = "checked"
+stanza_lines = 6
+allow_extra_full_lines = false
+judge_rhythm_in_early_languages = true
+sources = [
+  "Finnur Jónsson 1892, p. 10",
+  "Sievers 1893, §57, pp. 82-83; §195.1, pp. 232-233",
+  "Pettit 2023, p. 3; p. 20 n. 26",
+  "Frog 2023, p. 19",
+  "Frog 2024, p. 10",
+]
+
+[[lines]]
+role = "on_verse"
+min_stresses = 2
+max_stresses = 3
+min_positions = 2
+max_positions = 7
+min_staves = 1
+max_staves = 2
+head_stave_first_stress = false
+rhyme = "none"
+cadence = "any"
+allow_resolution_in_final_lift = true
+rhythm_source = "Sievers 1893, §58-59, pp. 84-86"
+stave_source = "Pettit 2023, p. 20 n. 26"
+
+[[lines]]
+role = "off_verse"
+min_stresses = 2
+max_stresses = 3
+min_positions = 2
+max_positions = 7
+min_staves = 1
+max_staves = 1
+head_stave_first_stress = true
+rhyme = "none"
+cadence = "any"
+allow_resolution_in_final_lift = true
+rhythm_source = "Sievers 1893, §58-59, pp. 84-86"
+stave_source = "Pettit 2023, p. 20 n. 26"
+
+[[lines]]
+role = "full_line"
+min_stresses = 2
+max_stresses = 4
+min_positions = 3
+max_positions = 8
+min_staves = 2
+max_staves = 4
+head_stave_first_stress = false
+rhyme = "none"
+cadence = "bugge_full_line"
+cadence_source = "Finnur Jónsson 1892, p. 10 (Bugge 1876); Sievers 1893, §195.1, pp. 232-233; Frog 2024, p. 10"
+allow_resolution_in_final_lift = true
+rhythm_source = "Sievers 1893, §57, pp. 82-83"
+stave_source = "Pettit 2023, p. 3; Frog 2024, p. 10"

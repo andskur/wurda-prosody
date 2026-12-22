@@ -1,0 +1,181 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://wurda.org/schemas/prosody/metre.schema.json",
+  "title": "Wurda Prosody Metre Definition",
+  "description": "Declarative specification of an old Germanic or Old Norse poetic metre.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "id",
+    "name",
+    "description",
+    "period",
+    "native_languages",
+    "review",
+    "stanza_lines",
+    "allow_extra_full_lines",
+    "judge_rhythm_in_early_languages",
+    "lines",
+    "sources"
+  ],
+  "properties": {
+    "format_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "period": {
+      "type": "string",
+      "enum": ["proto_germanic", "old_norse"]
+    },
+    "native_languages": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z]{2,3}(-[a-z0-9]+)*$"
+      }
+    },
+    "review": {
+      "type": "string",
+      "enum": ["checked", "pending"]
+    },
+    "review_note": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stanza_lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32
+    },
+    "allow_extra_full_lines": {
+      "type": "boolean"
+    },
+    "judge_rhythm_in_early_languages": {
+      "type": "boolean"
+    },
+    "group_with": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "stanza_rhythm": {
+      "type": "string",
+      "enum": ["predominantly_four", "predominantly_five_plus"]
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "min_stresses",
+          "max_stresses",
+          "min_positions",
+          "min_staves",
+          "max_staves",
+          "cadence",
+          "allow_resolution_in_final_lift",
+          "rhythm_source",
+          "stave_source"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": ["on_verse", "off_verse", "full_line"]
+          },
+          "min_stresses": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          },
+          "max_stresses": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 6
+          },
+          "min_positions": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "max_positions": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "min_staves": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "max_staves": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "head_stave_first_stress": {
+            "type": "boolean"
+          },
+          "rhyme": {
+            "type": "string",
+            "enum": ["none", "half", "full", "half_or_full"]
+          },
+          "rhyme_missing_severity": {
+            "type": "string",
+            "enum": ["miss", "close"]
+          },
+          "rhyme_second_penultimate": {
+            "type": "boolean"
+          },
+          "rhyme_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "cadence": {
+            "type": "string",
+            "enum": ["any", "trochaic", "bugge_full_line"]
+          },
+          "cadence_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allow_resolution_in_final_lift": {
+            "type": "boolean"
+          },
+          "rhythm_source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stave_source": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}
