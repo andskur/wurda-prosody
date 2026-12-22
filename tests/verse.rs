@@ -212,61 +212,76 @@ fn rok_theodoric_stanza_fits_fornyrdislag() {
 }
 
 #[test]
-fn voluspa_3_fits_fornyrdislag() {
-    // Bugge (1867), Norrœn fornkvæði (public domain), Vǫluspá 3
-    let res = check(
-        "non",
-        &[
-            "Ár var alda",
-            "þar er Ymir bygði",
-            "vara sandr né sær",
-            "né svalar unnir",
-            "jǫrð fannsk æva",
-            "né upphiminn",
-            "gap var ginnunga",
-            "en gras hvergi",
-        ],
-        true,
-        None,
-    );
-    let f = res
+fn voluspa_3_fits_fornyrdislag_and_not_malahattr_independent_of_filter() {
+    // Bugge (1867, p. 1), Norrœn fornkvæði (public domain), Vǫluspá 3
+    let lines = &[
+        "Ár var alda",
+        "þar er Ymir bygði",
+        "vara sandr né sær",
+        "né svalar unnir",
+        "jǫrð fannsk æva",
+        "né upphiminn",
+        "gap var ginnunga",
+        "en gras hvergi",
+    ];
+    let all = check("non", lines, true, None);
+    let f_all = all
         .metres
         .iter()
         .find(|m| m.metre_id == "fornyrdislag")
         .unwrap();
-    assert_eq!(f.verdict, Verdict::Fits, "{:#?}", f.lines);
-}
-
-#[test]
-fn atlamal_1_fits_malahattr_with_su_promoted() {
-    // Bugge (1867), Norrœn fornkvæði (public domain), Atlamál 1
-    let res = check(
-        "non",
-        &[
-            "Frétt hefir ǫld ófu",
-            "þá er endr um gørðu",
-            "seggir samkundu",
-            "sú var nýtt fæstum",
-            "Œxtu einmæli",
-            "yggt var þeim síðan",
-            "ok it sama sonum Gjúka",
-            "er váru sannráðnir",
-        ],
-        true,
-        None,
-    );
-    let mala = res
+    let m_all = all
         .metres
         .iter()
         .find(|m| m.metre_id == "malahattr")
         .unwrap();
-    assert_eq!(mala.verdict, Verdict::Fits, "{:#?}", mala.lines);
+    let f_only = check("non", lines, true, Some("fornyrdislag")).metres[0].clone();
+    let m_only = check("non", lines, true, Some("malahattr")).metres[0].clone();
+
+    assert_eq!(f_all.verdict, Verdict::Fits, "{:#?}", f_all.lines);
+    assert_eq!(f_only.verdict, f_all.verdict);
+    assert_eq!(m_all.verdict, Verdict::DoesNotFit, "{:#?}", m_all.lines);
+    assert_eq!(m_only.verdict, m_all.verdict);
+}
+
+#[test]
+fn atlamal_1_fits_malahattr_and_not_fornyrdislag_independent_of_filter() {
+    // Bugge (1867, p. 292), Norrœn fornkvæði (public domain), Atlamál 1
+    let lines = &[
+        "Frétt hefir ǫld ófu",
+        "þá er endr um gørðu",
+        "seggir samkundu",
+        "sú var nýtt fæstum",
+        "Œxtu einmæli",
+        "yggt var þeim síðan",
+        "ok it sama sonum Gjúka",
+        "er váru sannráðnir",
+    ];
+    let all = check("non", lines, true, None);
+    let mala_all = all
+        .metres
+        .iter()
+        .find(|m| m.metre_id == "malahattr")
+        .unwrap();
+    let f_all = all
+        .metres
+        .iter()
+        .find(|m| m.metre_id == "fornyrdislag")
+        .unwrap();
+    let mala_only = check("non", lines, true, Some("malahattr")).metres[0].clone();
+    let f_only = check("non", lines, true, Some("fornyrdislag")).metres[0].clone();
+
+    assert_eq!(mala_all.verdict, Verdict::Fits, "{:#?}", mala_all.lines);
+    assert_eq!(mala_only.verdict, mala_all.verdict);
+    assert_eq!(f_all.verdict, Verdict::DoesNotFit, "{:#?}", f_all.lines);
+    assert_eq!(f_only.verdict, f_all.verdict);
     assert!(
-        mala.assumptions
+        mala_all
+            .assumptions
             .iter()
             .any(|a| a.code == "pronoun_or_particle_carries_stave" && a.detail.contains("sú")),
         "expected sú promotion assumption, got {:?}",
-        mala.assumptions
+        mala_all.assumptions
     );
 }
 
@@ -394,7 +409,7 @@ fn swapped_karlevi_and_prose_do_not_fit_drottkvaett() {
         true,
         Some("drottkvaett"),
     );
-    assert_ne!(swapped.metres[0].verdict, Verdict::Fits);
+    assert_eq!(swapped.metres[0].verdict, Verdict::DoesNotFit);
 
     let prose = check(
         "non",
@@ -407,7 +422,301 @@ fn swapped_karlevi_and_prose_do_not_fit_drottkvaett() {
         true,
         Some("drottkvaett"),
     );
-    assert_ne!(prose.metres[0].verdict, Verdict::Fits);
+    assert_eq!(prose.metres[0].verdict, Verdict::DoesNotFit);
+}
+
+#[test]
+fn eggja_side_c_fits_long_line_and_whole_c_does_not_fit() {
+    // Marold (2011, pp. 92-93, open access via DiVA), Eggja (N KJ101) C-1 and C-2.
+    let prosody = Prosody::builtin();
+    let particle = |t: &str| VerseWord {
+        text: t.to_owned(),
+        pos: Some(WordPos::Particle),
+        stress: None,
+        entry_id: None,
+    };
+    let c1 = prosody
+        .check_verse(&VerseInput {
+            language: "non".to_owned(),
+            lines: vec![
+                vec![
+                    particle("nis"),
+                    VerseWord::plain("sólu"),
+                    VerseWord::plain("sótt"),
+                ],
+                vec![
+                    particle("ok"),
+                    particle("ni"),
+                    VerseWord::plain("sakse"),
+                    VerseWord::plain("stain"),
+                    VerseWord::plain("skorinn"),
+                ],
+            ],
+            line_breaks_given: true,
+            metre: Some("germanic_long_line".to_owned()),
+        })
+        .expect("eggja non");
+    assert_eq!(
+        c1.metres[0].verdict,
+        Verdict::Fits,
+        "{:#?}",
+        c1.metres[0].lines
+    );
+    assert_eq!(c1.metres[0].lines[1].head_stave.as_deref(), Some("s"));
+
+    let c1_gem = prosody
+        .check_verse(&VerseInput {
+            language: "gem-pro".to_owned(),
+            lines: vec![
+                vec![
+                    particle("nis"),
+                    VerseWord::plain("solu"),
+                    VerseWord::plain("sot"),
+                ],
+                vec![
+                    particle("ok"),
+                    particle("ni"),
+                    VerseWord::plain("sakse"),
+                    VerseWord::plain("stain"),
+                    VerseWord::plain("skorinn"),
+                ],
+            ],
+            line_breaks_given: true,
+            metre: Some("germanic_long_line".to_owned()),
+        })
+        .expect("eggja gem-pro");
+    assert_eq!(c1_gem.metres[0].verdict, Verdict::Fits);
+    assert_eq!(c1_gem.metres[0].lines[1].head_stave.as_deref(), Some("s"));
+    assert!(
+        c1_gem.metres[0]
+            .assumptions
+            .iter()
+            .any(|a| a.code == "rhythm_not_judged")
+    );
+
+    // Whole side C reading (adding C-2 from Marold 2011, pp. 92-93) does not fit.
+    let full_c = prosody
+        .check_verse(&VerseInput {
+            language: "non".to_owned(),
+            lines: vec![
+                vec![
+                    particle("nis"),
+                    VerseWord::plain("sólu"),
+                    VerseWord::plain("sótt"),
+                ],
+                vec![
+                    particle("ok"),
+                    particle("ni"),
+                    VerseWord::plain("sakse"),
+                    VerseWord::plain("stain"),
+                    VerseWord::plain("skorinn"),
+                ],
+                vec![
+                    particle("ni"),
+                    VerseWord::plain("witi"),
+                    VerseWord::plain("mannr"),
+                ],
+                vec![
+                    VerseWord::plain("nǫkdan"),
+                    particle("is"),
+                    VerseWord::plain("niþ"),
+                    VerseWord::plain("rīnʀ"),
+                ],
+                vec![
+                    particle("ni"),
+                    VerseWord::plain("wiltiʀ"),
+                    VerseWord::plain("mænnʀ"),
+                    VerseWord::plain("lǣgis"),
+                ],
+            ],
+            line_breaks_given: true,
+            metre: Some("germanic_long_line".to_owned()),
+        })
+        .expect("eggja full C");
+    assert_eq!(full_c.metres[0].verdict, Verdict::DoesNotFit);
+}
+
+#[test]
+fn auto_division_512_words_all_metres_bounded_and_fast() {
+    use std::time::Instant;
+
+    let words = vec!["hestar"; MAX_VERSE_WORDS].join(" ");
+    let start = Instant::now();
+    let res = check("non", &[&words], false, None);
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed.as_secs_f64() < 2.0,
+        "512-word auto division took too long: {elapsed:?}"
+    );
+    for m in &res.metres {
+        // Either mathematically pruned as too long for the stanza (DoesNotFit) or stopped when
+        // the division search work budget ran out (CannotTell with explicit reason).
+        if m.verdict == Verdict::CannotTell {
+            assert!(
+                m.assumptions
+                    .iter()
+                    .any(|a| a.code == "division_search_budget_exhausted"),
+                "missing budget exhaustion note for {}",
+                m.metre_id
+            );
+        } else {
+            assert_eq!(m.verdict, Verdict::DoesNotFit, "{}", m.metre_id);
+        }
+    }
+
+    // 48 short 1-syllable words fit inside the suffix-sum ceiling and hit the node budget
+    // directly, proving the recursion budget itself stops exponential blow-up.
+    let short_words = vec!["da"; 48].join(" ");
+    let start_short = Instant::now();
+    let short_res = check("non", &[&short_words], false, Some("fornyrdislag"));
+    let elapsed_short = start_short.elapsed();
+    assert!(
+        elapsed_short.as_secs_f64() < 2.0,
+        "48-word fornyrdislag auto division took too long: {elapsed_short:?}"
+    );
+    assert_eq!(short_res.metres[0].verdict, Verdict::CannotTell);
+    assert!(
+        short_res.metres[0]
+            .assumptions
+            .iter()
+            .any(|a| a.code == "division_search_budget_exhausted")
+    );
+}
+
+#[test]
+fn one_word_input_returns_cannot_tell() {
+    let res = check("non", &["Deyr"], true, None);
+    for m in &res.metres {
+        assert_eq!(m.verdict, Verdict::CannotTell, "{}", m.metre_id);
+        assert!(m.assumptions.iter().any(|a| a.code == "too_few_words"));
+    }
+    let gem = check("gem-pro", &["horna"], true, Some("germanic_long_line"));
+    assert_eq!(gem.metres[0].verdict, Verdict::CannotTell);
+    assert!(
+        gem.metres[0]
+            .assumptions
+            .iter()
+            .any(|a| a.code == "too_few_words")
+    );
+    assert!(
+        gem.metres[0]
+            .assumptions
+            .iter()
+            .any(|a| a.code == "rhythm_not_judged")
+    );
+}
+
+#[test]
+fn single_near_position_miss_is_close_and_two_misses_is_does_not_fit() {
+    // Modify Háttatal 1 line 1 to add 1 extra syllable (8 raw -> 7 resolved, 1 above 6).
+    let one_near = check(
+        "non",
+        &["Lætr sá er Hákon of heitir", "hann rekkir lið bannat"],
+        true,
+        Some("drottkvaett"),
+    );
+    assert_eq!(
+        one_near.metres[0].verdict,
+        Verdict::Close,
+        "{:#?}",
+        one_near.metres[0].lines
+    );
+    assert!(
+        one_near.metres[0].lines[0]
+            .rules
+            .iter()
+            .any(|r| r.reason_code == "position_count_near" && r.status == RuleStatus::Miss)
+    );
+
+    // Two lines each off by 1 position -> DoesNotFit.
+    let two_near = check(
+        "non",
+        &["Lætr sá er Hákon of heitir", "hann rekkir um lið bannat"],
+        true,
+        Some("drottkvaett"),
+    );
+    assert_eq!(two_near.metres[0].verdict, Verdict::DoesNotFit);
+}
+
+#[test]
+fn unstressed_light_disyllable_does_not_resolve_and_fails_trochaic_cadence() {
+    // `fyrir` is an unstressed preposition of two light syllables (fy-rir):
+    // must NOT resolve (2 raw == 2 resolved) and must FAIL trochaic cadence.
+    let res = check(
+        "non",
+        &["folginn liggr þar fyrir", "flestr vissi þat fyrir"],
+        true,
+        Some("drottkvaett"),
+    );
+    assert_eq!(res.metres[0].lines[0].raw_syllables, 6);
+    assert_eq!(res.metres[0].lines[0].resolved_syllables, 6);
+    assert!(
+        res.metres[0].lines[0]
+            .rules
+            .iter()
+            .any(|r| r.reason_code == "missing_trochaic_cadence" && r.status == RuleStatus::Miss)
+    );
+}
+
+#[test]
+fn stanza_rhythm_never_upgrades_misses_and_is_filter_independent() {
+    let lines = &["hestar hestar hestar hestar hestar hestar"; 8];
+    let all = check("non", lines, true, None);
+    let m_all = all
+        .metres
+        .iter()
+        .find(|m| m.metre_id == "malahattr")
+        .unwrap();
+    let f_all = all
+        .metres
+        .iter()
+        .find(|m| m.metre_id == "fornyrdislag")
+        .unwrap();
+    let m_only = check("non", lines, true, Some("malahattr")).metres[0].clone();
+    let f_only = check("non", lines, true, Some("fornyrdislag")).metres[0].clone();
+    assert_eq!(m_all.verdict, Verdict::DoesNotFit);
+    assert_eq!(m_only.verdict, Verdict::DoesNotFit);
+    assert_eq!(f_all.verdict, Verdict::DoesNotFit);
+    assert_eq!(f_only.verdict, Verdict::DoesNotFit);
+
+    // Balanced 4/4 stanza: 4 half-lines with 4 positions, 4 with 5 positions -> both fit with ambiguity note.
+    let balanced = &[
+        "Ár var alda",
+        "þar er Ymir bygði",
+        "vara sandr né sær",
+        "né svalar unnir",
+        "jǫrð fannsk æva",
+        "né upphiminn",
+        "seggir samkundu",
+        "sú var nýtt fæstum",
+    ];
+    let bal_all = check("non", balanced, true, None);
+    let bal_f = bal_all
+        .metres
+        .iter()
+        .find(|m| m.metre_id == "fornyrdislag")
+        .unwrap();
+    let bal_m = bal_all
+        .metres
+        .iter()
+        .find(|m| m.metre_id == "malahattr")
+        .unwrap();
+    let bal_f_only = check("non", balanced, true, Some("fornyrdislag")).metres[0].clone();
+    let bal_m_only = check("non", balanced, true, Some("malahattr")).metres[0].clone();
+    assert_eq!(bal_f.verdict, bal_f_only.verdict);
+    assert_eq!(bal_m.verdict, bal_m_only.verdict);
+    assert!(
+        bal_f
+            .assumptions
+            .iter()
+            .any(|a| a.code == "stanza_ambiguous_fornyrdislag_malahattr")
+    );
+    assert!(
+        bal_m
+            .assumptions
+            .iter()
+            .any(|a| a.code == "stanza_ambiguous_fornyrdislag_malahattr")
+    );
 }
 
 #[test]

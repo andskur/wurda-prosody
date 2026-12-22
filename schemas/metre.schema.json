@@ -72,6 +72,10 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
     },
+    "stanza_rhythm": {
+      "type": "string",
+      "enum": ["predominantly_four", "predominantly_five_plus"]
+    },
     "lines": {
       "type": "array",
       "minItems": 1,
@@ -83,7 +87,6 @@
           "min_stresses",
           "max_stresses",
           "min_positions",
-          "max_positions",
           "min_staves",
           "max_staves",
           "cadence",

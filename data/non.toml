@@ -65,21 +65,6 @@ vowels = ["á", "ǭ"]
 source = "Sievers 1893, §60 Anm. 3, pp. 93-94"
 note = "á and ǭ matched as full rhyme under early skaldic u-umlaut usage"
 
-[[rhyme_vowel_equivalences]]
-vowels = ["e", "ø"]
-source = "Sievers 1893, §60 Anm. 3, pp. 93-94"
-note = "e and ø matched as full rhyme under early skaldic usage"
-
-[[rhyme_vowel_equivalences]]
-vowels = ["i", "y"]
-source = "Sievers 1893, §60 Anm. 3, pp. 93-94"
-note = "i and y matched as full rhyme under early skaldic u-umlaut usage"
-
-[[rhyme_vowel_equivalences]]
-vowels = ["í", "ý"]
-source = "Sievers 1893, §60 Anm. 3, pp. 93-94"
-note = "í and ý matched as full rhyme under early skaldic u-umlaut usage"
-
 [[unstressed_word_groups]]
 group = "pronouns_and_determiners"
 source = "Sievers 1893, §27, pp. 45-46"
@@ -88,17 +73,22 @@ words = ["ek", "mik", "mér", "mín", "þú", "þik", "þér", "þín", "hann", 
 [[unstressed_word_groups]]
 group = "prepositions"
 source = "Sievers 1893, §28, p. 46"
-words = ["á", "af", "at", "eða", "eptir", "frá", "fyr", "fyrir", "í", "með", "ór", "til", "um", "und", "undir", "við", "yfir", "þar", "hér", "svá"]
+words = ["á", "af", "at", "eða", "eptir", "frá", "fyr", "fyrir", "í", "með", "ór", "til", "um", "und", "undir", "við", "yfir"]
+
+[[unstressed_word_groups]]
+group = "pronominal_adverbs"
+source = "Sievers 1893, §26.3, p. 45"
+words = ["þar", "hér", "þá", "nú", "svá"]
 
 [[unstressed_word_groups]]
 group = "conjunctions_and_particles"
 source = "Sievers 1893, §28, p. 46"
-words = ["ok", "en", "enn", "ef", "né", "at", "þó", "þá", "nema", "nú", "svá", "sem", "er", "es", "þvít", "svát", "þótt", "heldr", "eigi", "ekki", "of", "um", "ub"]
+words = ["ok", "en", "enn", "ef", "né", "at", "þó", "nema", "sem", "er", "es", "þvít", "svát", "þótt", "heldr", "of", "um", "ub"]
 
 [[unstressed_word_groups]]
 group = "auxiliaries"
 source = "Sievers 1893, §25, pp. 44-45"
-words = ["er", "es", "em", "est", "ert", "váru", "var", "vas", "vara", "verða", "mun", "munat", "muntu", "skal", "skulu", "kann", "má", "hefir", "hefi", "hafði", "hafa", "sé", "vildi"]
+words = ["er", "es", "em", "est", "ert", "váru", "var", "vas", "vara", "mun", "munat", "muntu", "skal", "skulu", "kann", "má", "hefir", "hefi", "hafði", "sé", "vildi"]
 
 [[merged_words]]
 forms = ["sá", "er"]

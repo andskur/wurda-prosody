@@ -175,6 +175,16 @@ pub enum CadenceRule {
     BuggeFullLine,
 }
 
+/// Whole-stanza rhythm predominance rule (used to distinguish *fornyrðislag* and *málaháttr*).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StanzaRhythmRule {
+    /// At least half of resolved half-lines have 4 or fewer metrical positions.
+    PredominantlyFour,
+    /// At least half of resolved half-lines have 5 or more metrical positions.
+    PredominantlyFivePlus,
+}
+
 /// Rule specification for one line slot in a metre's repeating pattern.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -187,8 +197,9 @@ pub struct MetreLineRule {
     pub max_stresses: u8,
     /// Minimum metrical positions after resolution.
     pub min_positions: u8,
-    /// Maximum metrical positions after resolution.
-    pub max_positions: u8,
+    /// Optional maximum metrical positions after resolution (`None` means no upper limit).
+    #[serde(default)]
+    pub max_positions: Option<u8>,
     /// Minimum alliterating staves required on this line.
     pub min_staves: u8,
     /// Maximum alliterating staves normally allowed on this line.
@@ -252,6 +263,9 @@ pub struct MetreRulesFile {
     /// Optional companion metre ID for whole-stanza disambiguation.
     #[serde(default)]
     pub group_with: Option<String>,
+    /// Optional whole-stanza rhythm predominance rule.
+    #[serde(default)]
+    pub stanza_rhythm: Option<StanzaRhythmRule>,
     /// Repeating sequence of line rules defining the stanza structure.
     pub lines: Vec<MetreLineRule>,
     /// List of scholarly source citations backing this metre definition.

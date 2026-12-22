@@ -538,10 +538,10 @@ pub(crate) fn validate_metre(
                 "min_stresses must be >= 1 and <= max_stresses".to_owned(),
             ));
         }
-        if line.min_positions == 0 || line.min_positions > line.max_positions {
+        if line.min_positions == 0 || line.max_positions.is_some_and(|mx| line.min_positions > mx) {
             return Err((
                 format!("lines[{idx}].min_positions"),
-                "min_positions must be >= 1 and <= max_positions".to_owned(),
+                "min_positions must be >= 1 and <= max_positions when bounded".to_owned(),
             ));
         }
         if line.min_staves == 0 || line.min_staves > line.max_staves {

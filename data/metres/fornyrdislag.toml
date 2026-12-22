@@ -9,7 +9,9 @@ stanza_lines = 8
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = true
 group_with = "malahattr"
+stanza_rhythm = "predominantly_four"
 sources = [
+  "Sievers 1893, §45.2-4, p. 68; §52, pp. 78-79",
   "Pettit 2023, p. 3; p. 20 n. 26",
   "Frog 2023, p. 10 n. 6",
   "Frog 2024, p. 10",
@@ -27,7 +29,7 @@ head_stave_first_stress = false
 rhyme = "none"
 cadence = "any"
 allow_resolution_in_final_lift = true
-rhythm_source = "Frog 2023, p. 10 n. 6; Frog 2024, p. 10"
+rhythm_source = "Sievers 1893, §45.2-4, p. 68; Frog 2023, p. 10 n. 6; Frog 2024, p. 10"
 stave_source = "Pettit 2023, p. 20 n. 26; Frog 2024, p. 10"
 
 [[lines]]
@@ -42,5 +44,5 @@ head_stave_first_stress = true
 rhyme = "none"
 cadence = "any"
 allow_resolution_in_final_lift = true
-rhythm_source = "Frog 2023, p. 10 n. 6; Frog 2024, p. 10"
+rhythm_source = "Sievers 1893, §45.2-4, p. 68; Frog 2023, p. 10 n. 6; Frog 2024, p. 10"
 stave_source = "Pettit 2023, p. 20 n. 26; Frog 2024, p. 10"
