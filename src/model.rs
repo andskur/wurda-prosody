@@ -260,6 +260,9 @@ pub struct MetreRulesFile {
     pub allow_extra_full_lines: bool,
     /// Whether rhythm/syllable counts are evaluated for early (`gem-pro`) texts.
     pub judge_rhythm_in_early_languages: bool,
+    /// Whether explicit line breaks are required before this metre may return `fits`.
+    #[serde(default)]
+    pub require_line_breaks_for_fits: bool,
     /// Optional companion metre ID for whole-stanza disambiguation.
     #[serde(default)]
     pub group_with: Option<String>,

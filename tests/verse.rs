@@ -174,11 +174,15 @@ fn gem_pro_golden_long_line_cases_without_rundata_pack() {
         kjolevik_auto.metres[0].division,
         DivisionMode::ChosenByWurda
     );
-    assert_eq!(kjolevik_auto.metres[0].verdict, Verdict::Fits);
+    assert_eq!(kjolevik_auto.metres[0].verdict, Verdict::CannotTell);
+    assert!(kjolevik_auto.metres[0].assumptions.iter().any(|a| {
+        a.code == "division_not_given"
+            && a.detail == "alliterates if divided like this; add line breaks to check it"
+    }));
     assert_eq!(kjolevik_auto.metres[0].lines.len(), 3);
     assert_eq!(kjolevik_auto.metres[0].lines[2].role, LineRole::FullLine);
 
-    // Lindholmen pattern: does not fit
+    // Lindholmen pattern: does not fit with given or chosen breaks (never promotes `ek` alone).
     let lindholmen = check(
         "gem-pro",
         &["ek erilaz sa wilagaz", "hateka"],
@@ -186,6 +190,14 @@ fn gem_pro_golden_long_line_cases_without_rundata_pack() {
         Some("germanic_long_line"),
     );
     assert_eq!(lindholmen.metres[0].verdict, Verdict::DoesNotFit);
+
+    let lindholmen_auto = check(
+        "gem-pro",
+        &["ek erilaz sa wilagaz hateka"],
+        false,
+        Some("germanic_long_line"),
+    );
+    assert_eq!(lindholmen_auto.metres[0].verdict, Verdict::DoesNotFit);
 }
 
 #[test]
@@ -491,8 +503,31 @@ fn eggja_side_c_fits_long_line_and_whole_c_does_not_fit() {
         c1_gem.metres[0]
             .assumptions
             .iter()
-            .any(|a| a.code == "rhythm_not_judged")
+            .any(|a| a.code == "rhythm_not_judged"
+                && a.detail.contains("Alliteration alone does not prove verse"))
     );
+
+    // Plain-text gem-pro (no manual particle tags) also fits because `ni` and `nis` are in gem-pro.toml.
+    let c1_gem_plain = check(
+        "gem-pro",
+        &["nis solu sot", "ok ni sakse stain skorinn"],
+        true,
+        Some("germanic_long_line"),
+    );
+    assert_eq!(c1_gem_plain.metres[0].verdict, Verdict::Fits);
+    assert_eq!(
+        c1_gem_plain.metres[0].lines[1].head_stave.as_deref(),
+        Some("s")
+    );
+
+    // Classical Old Norse (`non`) does NOT include archaic `ni`/`nis` (uses `né`).
+    let c1_non_plain = check(
+        "non",
+        &["nis sólu sótt", "ok ni sakse stain skorinn"],
+        true,
+        Some("germanic_long_line"),
+    );
+    assert_eq!(c1_non_plain.metres[0].verdict, Verdict::DoesNotFit);
 
     // Whole side C reading (adding C-2 from Marold 2011, pp. 92-93) does not fit.
     let full_c = prosody
@@ -564,9 +599,10 @@ fn auto_division_512_words_all_metres_bounded_and_fast() {
         }
     }
 
-    // 48 short 1-syllable words fit inside the suffix-sum ceiling and hit the node budget
-    // directly, proving the recursion budget itself stops exponential blow-up.
-    let short_words = vec!["da"; 48].join(" ");
+    // 48 short 1-syllable words mixing stressed and unstressed tokens fit inside both the
+    // suffix-sum and stress-count ceilings and hit the node budget directly, proving the
+    // recursion budget itself stops exponential blow-up.
+    let short_words = vec!["da ek ok"; 16].join(" ");
     let start_short = Instant::now();
     let short_res = check("non", &[&short_words], false, Some("fornyrdislag"));
     let elapsed_short = start_short.elapsed();
@@ -581,6 +617,88 @@ fn auto_division_512_words_all_metres_bounded_and_fast() {
             .iter()
             .any(|a| a.code == "division_search_budget_exhausted")
     );
+}
+
+#[test]
+fn galdralag_requires_extra_full_line_and_havamal_149_fits() {
+    // Hávamál 77 (6 lines, no extra full line) must not fit galdralag.
+    let hav77_gald = check(
+        "non",
+        &[
+            "Deyr fé",
+            "deyja frændr",
+            "deyr sjálfr it sama",
+            "ek veit einn",
+            "at aldri deyr",
+            "dómr um dauðan hvern",
+        ],
+        true,
+        Some("galdralag"),
+    );
+    assert_eq!(hav77_gald.metres[0].verdict, Verdict::DoesNotFit);
+    assert!(
+        hav77_gald.metres[0]
+            .assumptions
+            .iter()
+            .any(|a| a.code == "galdralag_extra_full_line_missing")
+    );
+
+    // Hávamál 77 with line breaks removed must not fit malahattr either.
+    let hav77_mala_auto = check(
+        "non",
+        &[
+            "Deyr fé deyja frændr deyr sjálfr it sama ek veit einn at aldri deyr dómr um dauðan hvern",
+        ],
+        false,
+        Some("malahattr"),
+    );
+    assert_ne!(hav77_mala_auto.metres[0].verdict, Verdict::Fits);
+
+    // Bugge (1867, p. 62), Norrœn fornkvæði (public domain), Hávamál 149.
+    let hav149_gald = check(
+        "non",
+        &[
+            "Þat kann ek it fjórða",
+            "ef mér fyrðar bera",
+            "bǫnd at boglimum",
+            "svá ek gel",
+            "at ek ganga má",
+            "sprettr mér af fótum fjǫturr",
+            "en af hǫndum hapt",
+        ],
+        true,
+        Some("galdralag"),
+    );
+    assert_eq!(
+        hav149_gald.metres[0].verdict,
+        Verdict::Fits,
+        "{:#?}",
+        hav149_gald.metres[0]
+    );
+}
+
+#[test]
+fn long_early_text_reports_partial_match_and_unmatched_text_within_bounds() {
+    let long_text = "dagaz beraną landą watar skipą faraną kuningaz stainaz ek hlewagastiz holtijaz horna tawido wulfaz swerdą nahtz brōþēr sunuz mōder fadēr";
+    let res = check("gem-pro", &[long_text], false, Some("germanic_long_line"));
+    let m = &res.metres[0];
+    assert_eq!(m.verdict, Verdict::CannotTell);
+    assert_eq!(m.division, DivisionMode::ChosenByWurda);
+    assert!(m.assumptions.iter().any(|a| a.code == "division_not_given"));
+    assert!(m.assumptions.iter().any(|a| a.code == "unmatched_text"));
+    assert!(m.lines.len() >= 2 && m.lines.len() <= 3);
+    for line in &m.lines {
+        assert!(
+            line.resolved_syllables <= 8,
+            "line exceeded 8 syllables: {:?}",
+            line
+        );
+        assert!(
+            !line.stressed_words.is_empty() && line.stressed_words.len() <= 4,
+            "unexpected stressed_words count: {:?}",
+            line
+        );
+    }
 }
 
 #[test]

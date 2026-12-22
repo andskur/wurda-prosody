@@ -76,7 +76,7 @@ fn default_lang(code: &str, format_version: u16) -> LanguageRulesFile {
 #[test]
 fn builtin_loads_and_lists_gem_pro() {
     let prosody = Prosody::builtin();
-    assert_eq!(prosody.rule_pack_version(), "2026.12.3");
+    assert_eq!(prosody.rule_pack_version(), "2026.12.4");
     assert_eq!(prosody.languages(), vec!["gem-pro", "non"]);
     assert_eq!(prosody.metres().len(), 6);
 }
@@ -84,14 +84,14 @@ fn builtin_loads_and_lists_gem_pro() {
 #[test]
 fn from_rule_pack_round_trips_builtin_bytes() {
     let prosody = Prosody::from_rule_pack(BUILTIN_RULE_PACK).expect("valid builtin pack");
-    assert_eq!(prosody.rule_pack_version(), "2026.12.3");
+    assert_eq!(prosody.rule_pack_version(), "2026.12.4");
     assert_eq!(prosody.languages(), vec!["gem-pro", "non"]);
 
     let decoded = decode_rule_pack(BUILTIN_RULE_PACK).expect("decode builtin pack");
     assert_eq!(decoded.format_major, RULE_PACK_FORMAT_MAJOR);
     assert_eq!(decoded.format_major, 2);
     assert_eq!(decoded.format_minor, RULE_PACK_FORMAT_MINOR);
-    assert_eq!(decoded.content_version, "2026.12.3");
+    assert_eq!(decoded.content_version, "2026.12.4");
     assert_eq!(decoded.payload.languages.len(), 2);
     assert_eq!(decoded.payload.languages[0].language, "gem-pro");
     assert_eq!(decoded.payload.languages[1].language, "non");
@@ -163,7 +163,7 @@ fn decode_rule_pack_rejects_header_and_size_errors() {
             RULE_PACK_MAGIC,
             bad_ver_num,
             RULE_PACK_FORMAT_MINOR,
-            b"2026.12.3",
+            b"2026.12.4",
             &payload,
             None,
         );
