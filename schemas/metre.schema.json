@@ -12,7 +12,6 @@
     "description",
     "period",
     "native_languages",
-    "review",
     "stanza_lines",
     "allow_extra_full_lines",
     "judge_rhythm_in_early_languages",
@@ -48,14 +47,6 @@
         "type": "string",
         "pattern": "^[a-z]{2,3}(-[a-z0-9]+)*$"
       }
-    },
-    "review": {
-      "type": "string",
-      "enum": ["checked", "pending"]
-    },
-    "review_note": {
-      "type": "string",
-      "minLength": 1
     },
     "stanza_lines": {
       "type": "integer",

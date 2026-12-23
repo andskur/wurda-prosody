@@ -4,7 +4,6 @@ name = "Fornyrðislag"
 description = "Eddic narrative metre of four long lines (eight half-lines) per stanza, with two stresses and four metrical positions per half-line."
 period = "old_norse"
 native_languages = ["non"]
-review = "checked"
 stanza_lines = 8
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = true

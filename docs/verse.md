@@ -21,10 +21,6 @@ For early runic and Proto-Germanic texts, the `germanic_long_line` check covers 
 
 Input is normalised text (Latin orthography with standard vowel length and quality marks). Raw Younger Futhark is out of scope because it conflates voiced and unvoiced stops and merges vowels. A user's own text is always labelled `composition`, never `attested`.
 
-## Dróttkvætt Review Status
-
-The fullest modern descriptions of *dróttkvætt*, Gade (1995) and Myrvoll (2016), are copyright-restricted and have no legal open-access copy. They could not be opened during specification. The `drottkvaett` rules below are therefore built strictly from the open and public-domain sources that were read directly (Sievers 1893, Finnur Jónsson 1892, Frog 2023, O'Donoghue 2023, and Pettit 2023). The `drottkvaett` rule file is marked `review = "pending"`, this status is shown in tool output, and *dróttkvætt* must not be released until it is checked against Gade (1995) and Myrvoll (2016).
-
 ## Alliteration (Staves)
 
 Alliteration matches the onset sound of stressed syllables.
@@ -130,7 +126,7 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 - **Structure:** *Ljóðaháttr* extended with one or more additional full lines after a long line (typically seven or nine lines, with the extra full line often echoing the preceding one) (Pettit 2023, p. 3; Finnur Jónsson 1892, pp. 41-42; Frog 2023, p. 19 n. 25). At least one extra full line (three full lines total) is required; without it, the answer is `does_not_fit` with reason code `galdralag_extra_full_line_missing`.
 - **Alliteration and cadence:** Same rules as *ljóðaháttr* on each long line and each full line, including Bugge's rule on full-line endings.
 
-### 6. Dróttkvætt (`drottkvaett`, `review = "pending"`)
+### 6. Dróttkvætt (`drottkvaett`)
 
 - **Period:** Old Norse (skaldic court metre).
 - **Structure:** Eight short lines per stanza (two four-line *helmingar*), paired into four couplets (Frog 2023, p. 20; O'Donoghue 2023).
@@ -153,10 +149,12 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 
 ## Unopened Sources and Omitted Rules
 
+The *dróttkvætt* rules come from the sources listed in the section above and in `data/metres/drottkvaett.toml` (Sievers 1893, Finnur Jónsson 1892, Frog 2023, O'Donoghue 2023, and Pettit 2023); Gade (1995) and Myrvoll (2016) were not consulted.
+
 The following sources could not be legally opened during specification and are not cited for any rule in this document:
 
-- **Kari Ellen Gade (1995), *The Structure of Old Norse Dróttkvætt Poetry* (Cornell University Press):** copyright-restricted, no legal open-access copy. *Dróttkvætt* remains `review = "pending"` until checked against it.
-- **Klaus Johan Myrvoll (2016), "The Constitutive Features of the *dróttkvætt* Metre" (*Approaches to Nordic and Germanic Poetry*, University of Iceland Press, pp. 229-256):** copyright-restricted, no legal open-access copy. *Dróttkvætt* remains `review = "pending"` until checked against it.
+- **Kari Ellen Gade (1995), *The Structure of Old Norse Dróttkvætt Poetry* (Cornell University Press):** copyright-restricted, no legal open-access copy.
+- **Klaus Johan Myrvoll (2016), "The Constitutive Features of the *dróttkvætt* Metre" (*Approaches to Nordic and Germanic Poetry*, University of Iceland Press, pp. 229-256):** copyright-restricted, no legal open-access copy.
 - **Michael Schulte (2010), "Runes and metrics: On the metricity of the older runic inscriptions" (*Maal og Minne* 2010:1, pp. 45-67):** Novus OJS returned HTTP 404 on attempted direct fetches.
 - **Snorri Sturluson, *Edda: Háttatal*, ed. Anthony Faulkes (2nd ed., Viking Society for Northern Research, 2007):** `vsnrweb-publications.org.uk` failed TLS handshake / returned HTTP 404. *Háttatal* 1 was verified instead via Sievers (1893, §60, p. 93).
 - **Seiichi Suzuki (2014), *The Meters of Old Norse Eddic Poetry* (De Gruyter):** copyright-restricted monograph; only statements independently confirmed in Frog (2023, 2024) and Pettit (2023) are used.

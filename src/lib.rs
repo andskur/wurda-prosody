@@ -16,8 +16,8 @@ pub use error::ProsodyError;
 pub use model::{
     CadenceRule, DATA_FORMAT_VERSION, LanguageRulesFile, LineRhymeRule, LineRole, MergedWordRule,
     MetreLineRule, MetrePeriod, MetreRulesFile, MissingRhymeSeverity, PackMetadataFile,
-    ProsodyOptions, ReviewStatus, RhymeEquivalenceGroup, RhymeKind, Rime, RulePackPayload, Stave,
-    Stressed, UnstressedWordGroup,
+    ProsodyOptions, RhymeEquivalenceGroup, RhymeKind, Rime, RulePackPayload, Stave, Stressed,
+    UnstressedWordGroup,
 };
 pub use prosody::{BUILTIN_RULE_PACK, Prosody};
 pub use rulepack::{

@@ -4,7 +4,6 @@ name = "Germanic long line"
 description = "Two half-lines linked by alliteration across a caesura. For early runic and Proto-Germanic texts, only alliteration is judged."
 period = "proto_germanic"
 native_languages = ["gem-pro", "non"]
-review = "checked"
 stanza_lines = 2
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = false

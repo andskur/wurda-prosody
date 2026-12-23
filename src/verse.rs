@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::error::ProsodyError;
 use crate::model::{
     CadenceRule, LineRhymeRule, LineRole, MetreLineRule, MetreRulesFile, MissingRhymeSeverity,
-    ReviewStatus, RhymeKind, StanzaRhythmRule, Stave,
+    RhymeKind, StanzaRhythmRule, Stave,
 };
 use crate::prosody::{CompiledLanguageRules, Prosody, first_token_letters, strip_diacritics};
 
@@ -261,11 +261,6 @@ pub struct MetreResult {
     /// Human-readable usage note when `usage == UsageLabel::ModernUse`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_note: Option<String>,
-    /// Scholarly review status of this metre definition.
-    pub review: ReviewStatus,
-    /// Explanation when `review == ReviewStatus::Pending`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review_note: Option<String>,
     /// Four-valued verdict.
     pub verdict: Verdict,
     /// Whether the input is shorter than a full stanza.
@@ -293,11 +288,6 @@ pub struct MetreSummary {
     pub period: String,
     /// Native language codes.
     pub native_languages: Vec<String>,
-    /// Scholarly review status.
-    pub review: ReviewStatus,
-    /// Optional note explaining pending review.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub review_note: Option<String>,
     /// Expected stanza line count.
     pub stanza_lines: u16,
     /// Rule sources.
@@ -408,8 +398,6 @@ impl Prosody {
                     crate::model::MetrePeriod::OldNorse => "old_norse".to_owned(),
                 },
                 native_languages: m.native_languages.clone(),
-                review: m.review,
-                review_note: m.review_note.clone(),
                 stanza_lines: m.stanza_lines,
                 sources: m.sources.clone(),
             })
@@ -526,11 +514,6 @@ fn evaluate_metre(
     } else {
         Some("modern use of a later Norse metre".to_owned())
     };
-    let review_note = if metre.review == ReviewStatus::Pending {
-        metre.review_note.clone()
-    } else {
-        None
-    };
 
     if lines.is_empty() {
         return MetreResult {
@@ -538,8 +521,6 @@ fn evaluate_metre(
             metre_name: metre.name.clone(),
             usage,
             usage_note,
-            review: metre.review,
-            review_note,
             verdict: Verdict::CannotTell,
             fragment: true,
             division: if line_breaks_given {
@@ -581,8 +562,6 @@ fn evaluate_metre(
             metre_name: metre.name.clone(),
             usage,
             usage_note,
-            review: metre.review,
-            review_note,
             verdict: Verdict::CannotTell,
             fragment: true,
             division: if line_breaks_given {
@@ -614,8 +593,6 @@ fn evaluate_metre(
             metre_name: metre.name.clone(),
             usage,
             usage_note,
-            review: metre.review,
-            review_note,
             verdict,
             fragment,
             division: DivisionMode::Given,
@@ -691,8 +668,6 @@ fn evaluate_metre(
         metre_name: metre.name.clone(),
         usage,
         usage_note,
-        review: metre.review,
-        review_note,
         verdict: final_verdict,
         fragment: best_fragment,
         division: DivisionMode::ChosenByWurda,

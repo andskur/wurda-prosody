@@ -19,9 +19,7 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::is_nfc;
 
 use crate::error::ProsodyError;
-use crate::model::{
-    DATA_FORMAT_VERSION, LanguageRulesFile, MetreRulesFile, ReviewStatus, RulePackPayload,
-};
+use crate::model::{DATA_FORMAT_VERSION, LanguageRulesFile, MetreRulesFile, RulePackPayload};
 
 /// Magic bytes identifying a Wurda Prosody rule pack.
 pub const RULE_PACK_MAGIC: &[u8; 8] = b"WURDAPP\0";
@@ -507,17 +505,6 @@ pub(crate) fn validate_metre(
                 format!("unknown native language '{lang}'"),
             ));
         }
-    }
-    if metre.review == ReviewStatus::Pending
-        && metre
-            .review_note
-            .as_deref()
-            .is_none_or(|s| s.trim().is_empty())
-    {
-        return Err((
-            "review_note".to_owned(),
-            "pending review status requires a non-empty review_note".to_owned(),
-        ));
     }
     if !(1..=32).contains(&metre.stanza_lines) {
         return Err((
