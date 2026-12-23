@@ -114,16 +114,6 @@ pub enum MetrePeriod {
     OldNorse,
 }
 
-/// Scholarly review status of a metre rule file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewStatus {
-    /// Rules verified against the cited opened sources.
-    Checked,
-    /// Rules still awaiting verification against required specialist monographs before release.
-    Pending,
-}
-
 /// Structural role of a line inside a metre's stanza pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -249,11 +239,6 @@ pub struct MetreRulesFile {
     pub period: MetrePeriod,
     /// Languages for which this metre is a form of the period.
     pub native_languages: Vec<String>,
-    /// Scholarly review status.
-    pub review: ReviewStatus,
-    /// Optional note explaining pending review status.
-    #[serde(default)]
-    pub review_note: Option<String>,
     /// Expected number of lines in a complete stanza.
     pub stanza_lines: u16,
     /// Whether additional full lines are allowed after a full line (as in *galdralag*).

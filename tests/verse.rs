@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 use wurda_prosody::{
     DivisionMode, LineRole, MAX_VERSE_CHARS, MAX_VERSE_LINES, MAX_VERSE_WORDS, Prosody,
-    ProsodyError, ReviewStatus, RuleStatus, UsageLabel, Verdict, VerseInput, VerseWord, WordPos,
+    ProsodyError, RuleStatus, UsageLabel, Verdict, VerseInput, VerseWord, WordPos,
 };
 
 fn lines_from_strs(lines: &[&str]) -> Vec<Vec<VerseWord>> {
@@ -29,7 +29,7 @@ fn check(
 }
 
 #[test]
-fn lists_six_metres_and_marks_drottkvaett_pending() {
+fn lists_six_metres() {
     let prosody = Prosody::builtin();
     let metres = prosody.metres();
     let ids: Vec<&str> = metres.iter().map(|m| m.id.as_str()).collect();
@@ -39,17 +39,7 @@ fn lists_six_metres_and_marks_drottkvaett_pending() {
     assert!(ids.contains(&"ljodahattr"));
     assert!(ids.contains(&"galdralag"));
     assert!(ids.contains(&"drottkvaett"));
-
-    let dk = metres
-        .iter()
-        .find(|m| m.id == "drottkvaett")
-        .expect("drottkvaett");
-    assert_eq!(dk.review, ReviewStatus::Pending);
-    assert!(
-        dk.review_note
-            .as_deref()
-            .is_some_and(|n| n.contains("Gade") && n.contains("Myrvoll"))
-    );
+    assert_eq!(metres.len(), 6);
 }
 
 #[test]
@@ -321,7 +311,7 @@ fn havamal_77_fits_ljodahattr() {
 }
 
 #[test]
-fn karlevi_whole_stanza_fits_drottkvaett_with_pending_review() {
+fn karlevi_whole_stanza_fits_drottkvaett() {
     // O'Donoghue (2023, CC BY-SA 4.0) / Söderberg & Brate (1900-1906, public domain)
     let res = check(
         "non",
@@ -339,7 +329,6 @@ fn karlevi_whole_stanza_fits_drottkvaett_with_pending_review() {
         Some("drottkvaett"),
     );
     let m = &res.metres[0];
-    assert_eq!(m.review, ReviewStatus::Pending);
     assert_eq!(m.verdict, Verdict::Fits, "{:#?}", m.lines);
     assert!(!m.fragment);
     // Line 5 (index 4): 7 raw syllables, 6 after resolution of Viðurr
@@ -368,7 +357,6 @@ fn hattatal_1_first_half_fits_drottkvaett_with_hann_promoted_and_sa_er_merged() 
         Some("drottkvaett"),
     );
     let m = &res.metres[0];
-    assert_eq!(m.review, ReviewStatus::Pending);
     assert!(m.fragment);
     assert_eq!(m.verdict, Verdict::Fits, "{:#?}", m.lines);
     assert_eq!(m.lines[0].raw_syllables, 7);
@@ -920,7 +908,6 @@ name = "Test couplet"
 description = "Synthetic two-line metre proving data-driven extensibility."
 period = "old_norse"
 native_languages = ["non"]
-review = "checked"
 stanza_lines = 2
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = true

@@ -4,7 +4,6 @@ name = "Ljóðaháttr"
 description = "Eddic wisdom and dialogue metre of two half-stanzas, each pairing a long line with a self-alliterating full line."
 period = "old_norse"
 native_languages = ["non"]
-review = "checked"
 stanza_lines = 6
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = true

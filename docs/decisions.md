@@ -50,3 +50,15 @@ This log records engineering and linguistic choices made in `wurda-prosody` foll
 - **Reason:** Keeps same-root filtering pure, deterministic, language-independent, and zero-I/O inside `wurda-prosody` without changing the `WURDAPP\0` rule pack format or the `.wpk` v1 lexicon pack format.
 - **Spec section:** [docs/spec.md](spec.md) (Same-Root Filtering)
 - **PR:** pending
+
+## 2026-12-23: Release all six metres and remove review status from metre definitions
+
+- **Question:** Whether to hold *dróttkvætt* back until checked against Gade (1995) and Myrvoll (2016), mark it `checked`, or release all six metres without a review status field on metre definitions.
+- **Options:**
+  1. Keep *dróttkvætt* held back as `review = "pending"` until both copyright-restricted books can be consulted.
+  2. Change `drottkvaett.toml` to `review = "checked"`.
+  3. Remove `review` and `review_note` from metre files, schema, and verse types, and release all six metres on the same footing while documenting plainly which sources were and were not consulted.
+- **Choice:** Remove `review`, `review_note`, and `ReviewStatus` completely from `data/metres/*.toml`, `schemas/metre.schema.json`, `src/model.rs`, `src/rulepack.rs`, `src/verse.rs`, and `src/lib.rs`, and release all six metres in `wurda-prosody 0.2.0` (`WURDAPP\0` format 2.0, content version `2026.12.5`). Keep every cited rule source unchanged, and keep one plain sentence in `docs/verse.md` stating that the *dróttkvætt* rules come from the listed sources and that Gade (1995) and Myrvoll (2016) were not consulted.
+- **Reason:** The maintainer decided on 23 December 2026 to release all six metres now with no "Rules under review" note for *dróttkvætt*. Changing the field to `checked` would misstate that Gade (1995) and Myrvoll (2016) were consulted when they were not; removing the unused review status avoids a false claim and keeps the public schema clean before the first release of the metre checker. Dictionary review status in `wurda-lexicon` and `wurda` is unaffected.
+- **Spec section:** [docs/verse.md](verse.md)
+- **PR:** pending

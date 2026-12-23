@@ -4,7 +4,7 @@ Pure-Rust prosody (alliteration and internal rhyme) engine for the [Wurda](https
 
 ## Status and Licence
 
-Status: v0.1 engine implemented (SDK and CLI integration in `wurda` follow), pre-release.
+Status: Published on crates.io (v0.2); implements Proto-Germanic and Old Norse prosody matching and the six-metre verse checker.
 
 Licensed under the Mozilla Public License, version 2.0 (see [LICENSE](LICENSE)).
 
