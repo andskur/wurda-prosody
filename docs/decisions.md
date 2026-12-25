@@ -62,3 +62,15 @@ This log records engineering and linguistic choices made in `wurda-prosody` foll
 - **Reason:** The maintainer decided on 23 December 2026 to release all six metres now with no "Rules under review" note for *dróttkvætt*. Changing the field to `checked` would misstate that Gade (1995) and Myrvoll (2016) were consulted when they were not; removing the unused review status avoids a false claim and keeps the public schema clean before the first release of the metre checker. Dictionary review status in `wurda-lexicon` and `wurda` is unaffected.
 - **Spec section:** [docs/verse.md](verse.md)
 - **PR:** pending
+
+## 2026-12-25: Old English rules and unstressed prefixes in verse
+
+- **Question:** How verse checking finds the stressed syllable of Old English words with a prefix, since the engine has no dictionary.
+- **Options:**
+  1. Read the first letter, as for the other languages.
+  2. Skip every listed prefix by its spelling.
+  3. Skip only the prefixes that are safe by spelling, and let the caller name the others.
+- **Choice:** Option 3. `ge-` is skipped before letters that can begin a stem. Adverbs that Schipper names are listed as whole words. All other prefixes come from the caller in `VerseWord::unstressed_prefix`, because *beran* and *āgan* begin with the same letters as prefixed words. The rules are data, so the rule pack format goes to 3.0.
+- **Reason:** 65 of the 74 whole lines from Schipper's chapter on Old English that could be read from his text by script fit without a dictionary. Of the other nine, three are late verse, two are lengthened lines, and four need the dictionary or stress on a pronoun.
+- **Spec section:** [docs/verse.md](verse.md)
+- **PR:** pending

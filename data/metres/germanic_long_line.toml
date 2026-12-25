@@ -3,7 +3,7 @@ id = "germanic_long_line"
 name = "Germanic long line"
 description = "Two half-lines linked by alliteration across a caesura. For early runic and Proto-Germanic texts, only alliteration is judged."
 period = "proto_germanic"
-native_languages = ["gem-pro", "non"]
+native_languages = ["ang", "gem-pro", "non"]
 stanza_lines = 2
 allow_extra_full_lines = false
 judge_rhythm_in_early_languages = false
@@ -12,6 +12,7 @@ sources = [
   "Sievers 1893, §18.1, p. 36",
   "Marold 2011, pp. 74-75, 86",
   "Pettit 2023, p. 20 n. 26",
+  "Schipper 1910, §§21-23, 33-35, pp. 30-35, 46-54 (Old English)",
 ]
 
 [[lines]]

@@ -80,6 +80,11 @@ pub struct VerseWord {
     /// Optional stable lexicon entry ID.
     #[serde(default)]
     pub entry_id: Option<String>,
+    /// Unstressed prefix found by the caller, in normalised spelling (for example `"for"` in
+    /// Old English `forbærnan`). `Some("")` says that the word has none. `None` leaves the choice
+    /// to the always unstressed prefixes in the language's rules.
+    #[serde(default)]
+    pub unstressed_prefix: Option<String>,
 }
 
 impl VerseWord {
@@ -90,6 +95,7 @@ impl VerseWord {
             pos: None,
             stress: None,
             entry_id: None,
+            unstressed_prefix: None,
         }
     }
 }
@@ -323,6 +329,7 @@ struct PreparedWord {
     unstressed_group: Option<String>,
     stave: Option<Stave>,
     syllables: Vec<Syllable>,
+    prefix_syllables: usize,
     ends_heavy_trochee: bool,
 }
 
@@ -504,6 +511,7 @@ fn evaluate_metre(
     line_breaks_given: bool,
 ) -> MetreResult {
     let is_native = metre.native_languages.iter().any(|l| l == lang_code);
+    let is_early = lang_code == "gem-pro";
     let usage = if is_native {
         UsageLabel::PeriodForm
     } else {
@@ -512,7 +520,11 @@ fn evaluate_metre(
     let usage_note = if is_native {
         None
     } else {
-        Some("modern use of a later Norse metre".to_owned())
+        Some(if is_early {
+            "modern use of a later Norse metre".to_owned()
+        } else {
+            "modern use of a Norse metre".to_owned()
+        })
     };
 
     if lines.is_empty() {
@@ -538,7 +550,7 @@ fn evaluate_metre(
         };
     }
 
-    let is_early_allit_only = lang_code == "gem-pro" && !metre.judge_rhythm_in_early_languages;
+    let is_early_allit_only = is_early && !metre.judge_rhythm_in_early_languages;
     let total_words: usize = lines.iter().map(Vec::len).sum();
     if total_words < 2 {
         let mut assumptions = vec![Assumption {
@@ -814,7 +826,7 @@ fn line_fits_chosen_bounds(
             natural_stresses += 1;
             if w.norm.contains('-') {
                 lift_count += w.norm.split('-').filter(|p| !p.is_empty()).count().max(1);
-            } else if w.syllables.len() >= 3 {
+            } else if w.syllables.len() - w.prefix_syllables >= 3 {
                 lift_count += 2;
             } else {
                 lift_count += 1;
@@ -1615,6 +1627,18 @@ fn evaluate_pair(
             }
         }
 
+        // A finite verb may stand before the noun that carries the head stave.
+        if off_rule.head_stave_first_stress
+            && !lang.yielding_verb_source.is_empty()
+            && let Some(&first) = off_stress.first()
+            && off_words[first].is_verb()
+            && let Some(&second) = off_stress.get(1)
+            && !off_words[second].is_verb()
+            && off_words[second].stave.is_some()
+        {
+            off_cands.push((second, false));
+        }
+
         for &(off_idx, off_prom) in &off_cands {
             let Some(head_stave) = off_words[off_idx].stave.as_ref() else {
                 continue;
@@ -1738,6 +1762,23 @@ fn evaluate_pair(
             is_head_stave: true,
             promoted: off_prom,
         });
+
+        if off_rule.head_stave_first_stress
+            && !off_prom
+            && let Some(&first) = off_stress.first()
+            && first != off_idx
+        {
+            assumptions.push(Assumption {
+                line_index: Some(on_index + 1),
+                code: "verb_before_head_stave".to_owned(),
+                detail: format!(
+                    "Verb '{}' stands before the head stave on line {} ({}).",
+                    off_words[first].text,
+                    on_index + 2,
+                    lang.yielding_verb_source
+                ),
+            });
+        }
 
         let on_allit_rule = RuleOutcome {
             rule: "alliteration".to_owned(),
@@ -2256,7 +2297,9 @@ fn prepare_line(lang: &CompiledLanguageRules, words: &[VerseWord]) -> Vec<Prepar
         let cleaned = clean_word_text(&w.text);
         let norm = normalise_word(lang, &cleaned);
         let unstressed_group = lang.unstressed_word_map.get(&norm).cloned();
-        let stave = extract_verse_stave(lang, &norm);
+        let prefix_len = unstressed_prefix_len(lang, &norm, w.unstressed_prefix.as_deref());
+        let (prefix, stem) = norm.split_at(prefix_len);
+        let stave = extract_verse_stave(lang, stem);
         let is_word_stressed = if let Some(mark) = w.stress {
             mark == StressMark::Stressed
         } else if let Some(pos) = w.pos {
@@ -2272,8 +2315,14 @@ fn prepare_line(lang: &CompiledLanguageRules, words: &[VerseWord]) -> Vec<Prepar
         } else {
             unstressed_group.is_none()
         };
-        let syllables = extract_word_syllables(lang, &norm, is_word_stressed);
-        let ends_heavy_trochee = syllables.len() == 2 && syllables[0].is_long;
+        let stem_syllables = extract_word_syllables(lang, stem, is_word_stressed);
+        let ends_heavy_trochee = stem_syllables.len() == 2 && stem_syllables[0].is_long;
+        let mut syllables = extract_word_syllables(lang, prefix, false);
+        let prefix_syllables = syllables.len();
+        syllables.extend(stem_syllables.into_iter().map(|mut s| {
+            s.syllable_in_word += prefix_syllables;
+            s
+        }));
         out.push(PreparedWord {
             text: w.text.clone(),
             norm,
@@ -2282,10 +2331,51 @@ fn prepare_line(lang: &CompiledLanguageRules, words: &[VerseWord]) -> Vec<Prepar
             unstressed_group,
             stave,
             syllables,
+            prefix_syllables,
             ends_heavy_trochee,
         });
     }
     out
+}
+
+/// Byte length of the unstressed prefix of a normalised word, `0` when it has none.
+fn unstressed_prefix_len(lang: &CompiledLanguageRules, norm: &str, given: Option<&str>) -> usize {
+    if let Some(prefix) = given {
+        let has_stem = norm.strip_prefix(prefix).is_some_and(|r| !r.is_empty());
+        return if has_stem { prefix.len() } else { 0 };
+    }
+    if let Some(prefix) = lang.verse_prefix_words.get(norm) {
+        return prefix.len();
+    }
+    lang.verse_prefixes_desc
+        .iter()
+        .find(|p| {
+            norm.strip_prefix(p.as_str())
+                .is_some_and(|rest| starts_stressed_syllable(lang, rest))
+        })
+        .map_or(0, String::len)
+}
+
+/// Whether `rest` can be a word stem of its own: a consonant, then a vowel or a consonant that can
+/// follow it at the start of a syllable. This keeps Old English `geong` and `geldan` whole.
+fn starts_stressed_syllable(lang: &CompiledLanguageRules, rest: &str) -> bool {
+    let base: Vec<char> = strip_diacritics(rest).chars().collect();
+    let (Some(&first), Some(&second)) = (base.first(), base.get(1)) else {
+        return false;
+    };
+    if !first.is_alphabetic() || is_vowel_base(lang, first) || first == second {
+        return false;
+    }
+    if !base.iter().any(|&c| is_vowel_base(lang, c)) || base.len() < 3 {
+        return false;
+    }
+    is_vowel_base(lang, second)
+        || match first {
+            's' => matches!(second, 'c' | 'l' | 'm' | 'n' | 'p' | 't' | 'w'),
+            'w' => matches!(second, 'l' | 'r'),
+            'l' | 'm' | 'n' | 'r' => false,
+            _ => matches!(second, 'l' | 'n' | 'r' | 'w'),
+        }
 }
 
 fn default_stressed_indices(
@@ -2631,7 +2721,7 @@ fn extract_word_syllables(
                     c_end += 1;
                 }
                 let coda_raw = letters[n_end..c_end].concat();
-                let is_long = n_end - i >= 2
+                let is_long = (n_end - i >= 2 && !lang.short_diphthongs.contains(&nucleus))
                     || lang.long_vowels.contains(&nucleus)
                     || coda_raw.chars().count() >= 2;
                 out.push(Syllable {

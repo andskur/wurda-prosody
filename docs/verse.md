@@ -19,6 +19,8 @@ Texts in Proto-Germanic (`gem-pro`) may be checked against all six forms, but on
 
 For early runic and Proto-Germanic texts, the `germanic_long_line` check covers alliteration only and always includes a note stating that rhythm was not judged and that alliteration alone does not prove verse, because short texts can alliterate by chance. This follows Marold (2011, p. 86), who rejects the Stentoften inscription (`DR 357`) as verse despite its alliteration because alliteration alone is not sufficient to prove metrical verse.
 
+For Old English (`ang`), `germanic_long_line` is also the form of the period, and its rhythm is judged. The five Norse metres carry the label `modern_use` ("modern use of a Norse metre").
+
 Input is normalised text (Latin orthography with standard vowel length and quality marks). Raw Younger Futhark is out of scope because it conflates voiced and unvoiced stops and merges vowels. A user's own text is always labelled `composition`, never `attested`.
 
 ## Alliteration (Staves)
@@ -41,6 +43,17 @@ Alliteration matches the onset sound of stressed syllables.
 
 - Existing `wurda-prosody` stave extraction applies unchanged for `gem-pro`: `hw`, `hl`, `hr`, `hn` carry stave `h`; `kw` carries stave `k`; `sp`, `st`, `sk` are self-alliterating; any vowel matches any vowel; and `j` is a consonant by default (matching `j` only) unless the explicit `--norse` option is set.
 
+### Old English (`ang`) Specific Alliteration
+
+The Old English rules come from Jakob Schipper, *A History of English Versification* (Oxford: Clarendon Press, 1910), which is in the public domain. The text was read in the Project Gutenberg edition (no. 43352). Page numbers are those of the printed table of contents, so they give the pages of a whole section.
+
+- `c` alliterates with `c` and `g` with `g`, whether velar or palatal, also where `g` comes from Germanic *j* (*geong*, *gēar*). The dotted letters `ċ` and `ġ` are therefore read as `c` and `g` (§33, pp. 46-48).
+- A consonant before a vowel alliterates with the same consonant before another consonant: *cyning* with *cræft*, *hūs* with *hlēapan* and *hnǣgan* (§33).
+- `st`, `sc` and `sp` alliterate only with themselves (§33).
+- All vowels alliterate with each other (§33).
+- The prefixes `ā-`, `ge-`, `for-`, `geond-` and `oð-` never carry the stave. The prefixes `æt-`, `an-`, `bī-`, `be-`, `of-`, `ofer-`, `on-`, `tō-`, `under-`, `þurh-`, `wið-`, `wiðer-` and `ymb-` do not carry it in verbs, and normally do in nouns and adjectives (§18, pp. 24-28). Without a dictionary the verse checker skips only `ge-`, and only before letters that can begin a stem, so *geong* and *geard* stay whole. A caller with a dictionary passes the other prefixes in `VerseWord::unstressed_prefix`.
+- Adverbs such as *onweg*, *ætsomne*, *beforan* and *þǣrinne* carry the stave on their second part. The rule file lists the words that Schipper names (§18).
+
 ## Sentence Stress and Unstressed Words
 
 Word-class stress priority follows Sievers' account of Germanic sentence accent (*Satzbetonung*):
@@ -49,6 +62,8 @@ Word-class stress priority follows Sievers' account of Germanic sentence accent 
 2. Finite verbs are subordinated to nouns in the same clause when placed together, though verbs can carry stress and alliteration in coordination or when no heavier word precedes them (Sievers 1893, §25, pp. 44-45). When a finite verb carries a stave in a Germanic long line (as in Tjurkö 1, `DR IK184`, *wurte runoz / an walhakurne*), the checker accepts it and records an informational note that a verb carries the stave.
 3. Pronouns and pronominal adjectives tend to be unstressed (enclitic), but can receive rhetorical emphasis and carry a stave ahead of a noun when the line requires it (Sievers 1893, §27, pp. 45-46).
 4. Prepositions, conjunctions, and particles are normally proclitic or enclitic and fall into unstressed dips, though they can occasionally take stress (Sievers 1893, §28, p. 46). Pronominal adverbs of place and time (such as *þar*, *hér*, *þá*, *nú*, *svá*) are likewise treated as unstressed enclitics (Sievers 1893, §26.3, p. 45).
+
+For Old English, Schipper gives the same order (1910, §35, pp. 50-54): nouns, adjectives, infinitives and participles are strongest, finite verbs are weaker, and pronouns, pronominal adjectives (*monig*, *eall*, *fela*), adverbs of degree (*micle*, *swīðe*, *ful*), prepositions, conjunctions and particles are normally unstressed. He names the classes with examples. The word forms in `data/ang.toml` fill in those classes. The forms of "to be", "to have" and the helper verbs are listed as unstressed because he treats finite verbs as weaker than nouns, not because he lists them. When a finite verb comes first in the second half-line and the noun after it alliterates, as in *cwæð hē gūðcyning* (*Beowulf* 199), the checker takes the noun as the head stave and notes it as `verb_before_head_stave`. It needs the part of speech for this.
 
 In the checker, stress is determined in this order:
 
@@ -67,6 +82,8 @@ Syllable counting is based on the vowel and diphthong nuclei of each language's 
 - **Old Norse (`non`) diphthongs:** `au`, `ei`, `ey`.
 - **Proto-Germanic (`gem-pro`) vowels:** short `a`, `e`, `i`, `o`, `u`, `ą`, `į`, `ų`, `ǫ`; long `ā`, `ē`, `ī`, `ō`, `ū`, `ê`, `ô`, `ǭ`, `ą̄`, `į̄`, `ų̄`, `ǫ̂`.
 - **Proto-Germanic (`gem-pro`) diphthongs:** `ai`, `au`, `eu`, `iu`.
+- **Old English (`ang`) vowels:** short `a`, `æ`, `e`, `i`, `o`, `u`, `y`, `œ`; long `ā`, `ǣ`, `ē`, `ī`, `ō`, `ū`, `ȳ`, `œ̄`. The letters `ð` and `ƿ` are read as `þ` and `w`.
+- **Old English (`ang`) diphthongs:** short `ea`, `eo`, `ie`, `io`, which count as a short vowel for weight; long `ēa`, `ēo`, `īe`, `īo`. Syllabic *l*, *m* and *n* (*tācn*, *bōsm*) are counted as no syllable of their own, although Schipper allows both counts after a long syllable (1910, §20, pp. 29-30).
 - Non-syllabic glides (`j` before a vowel, `v`) do not create a separate syllable nucleus.
 
 A stressed syllable is treated as **heavy** if it contains a long vowel or diphthong, or if its short vowel is followed by two or more consonants (or a geminate) within the word; otherwise it is **light** (short open syllable or short vowel followed by a single consonant before the next vowel).
@@ -96,6 +113,7 @@ Skaldic *hending* binds two stressed syllables inside the same line (Sievers 189
 - **Period:** Proto-Germanic / early runic and inherited across Old Norse.
 - **Structure:** Two half-lines (on-verse and off-verse) linked across a caesura (Marold 2011, pp. 74-75; Pettit 2023, p. 20 n. 26).
 - **Staves:** The first stressed word of the second half-line carries the head stave (*höfuðstafr*). At least one stressed word (up to two) in the first half-line must alliterate with it (Sievers 1893, §18.1, p. 36; Marold 2011, p. 74; Pettit 2023, p. 20 n. 26). Unstressed syllables may precede the first stress.
+- **Old English:** One stave must and two may stand in the first half-line, and the head stave falls on the first stressed syllable of the second (Schipper 1910, §34, pp. 48-50). A half-line has two stressed syllables and normally four members, and a member without stress may hold several syllables (§§21-23, pp. 30-35). The checker counts two to eight positions after resolution. The lengthened line with three stresses in each half-line (§§37-39, pp. 55-62) is not a form of its own here, and its longest half-lines are reported as too long. Late verse, such as Ælfric's, does not keep the older rules (§§33-34).
 - **Early texts note:** For `gem-pro`, rhythm and syllable weight are not judged; the checker evaluates alliteration only and always reports `rhythm_not_judged`, adding that alliteration alone does not prove verse because short texts can alliterate by chance (Marold 2011, p. 86). When line breaks are chosen automatically, `germanic_long_line` never answers `fits`. If a bounded division alliterates, it answers `cannot_tell` with reason code `division_not_given` ("alliterates if divided like this; add line breaks to check it").
 
 ### 2. Fornyrðislag (`fornyrdislag`)
@@ -170,6 +188,7 @@ Rules intentionally omitted because no opened source confirmed their exact algor
 
 Texts used in `wurda-prosody` tests come from out-of-copyright public-domain editions or openly licensed CC BY sources. Pettit (2023) is licensed **CC BY-NC 4.0**, so it is cited for rules only and its Old Norse poem texts are not copied into the MPL-2.0 repository. Data from Rundata (ODbL) stays out of `wurda-prosody` and lives in `wurda` integration tests where the inscriptions pack is already used.
 
+- **Old English lines (*Beowulf*, *Genesis*, *Phoenix*):** as quoted by Schipper (1910), §§18-35. Public domain.
 - **Vǫluspá 3 (p. 1), Hávamál 77 (pp. 51-52), Hávamál 149 (p. 62), Atlamál 1 (p. 292):** Sophus Bugge (ed.), *Norrœn fornkvæði* (Christiania: P. T. Malling, 1867). Public domain.
 - **Háttatal 1 (first half):** Eduard Sievers, *Altgermanische Metrik* (Halle: Max Niemeyer, 1893), §60, p. 93. Public domain.
 - **Eggja stone (N KJ101), sections C-1 and C-2:** Edith Marold, "Vers oder nicht Vers?" (*Futhark* 2, 2011 [published 2012]), pp. 92-93. Open access via DiVA.
@@ -184,6 +203,7 @@ Texts used in `wurda-prosody` tests come from out-of-copyright public-domain edi
 | --- | --- | --- | --- |
 | `germanic_long_line` | `gem-pro` | 2+2 words: 17/100 (17%); 3+3 words: 23/100 (23%) | 0/240 (0/60 each for 4, 6, 8, 12 words) |
 | `germanic_long_line` | `non` | 2+2 words: 15/100 (15%); 3+3 words: 27/100 (27%) | 0/100 (0%) |
+| `germanic_long_line` | `ang` | 2+2 words: 35/100 (35%); 3+3 words: 42/100 (42%) | 0/400 (0%) |
 | `fornyrdislag` | `non` | 1/100 (shuffled 0/40, random 1/60) | 0/100 (shuffled 0/40, random 0/60) |
 | `malahattr` | `non` | 0/100 (shuffled 0/40, random 0/60) | 0/100 (shuffled 0/40, random 0/60) |
 | `ljodahattr` | `non` | 3/100 (shuffled 3/40, random 0/60) | 0/100 (shuffled 0/40, random 0/60) |
@@ -202,3 +222,5 @@ Texts used in `wurda-prosody` tests come from out-of-copyright public-domain edi
 - **O'Donoghue, Heather (2023).** "The Karlevi runestone." *Manuscript and Text Cultures* 2(1). DOI: https://doi.org/10.56004/v2.1hod
 - **Pettit, Edward (2023).** *The Poetic Edda: A Dual-Language Edition*. Cambridge: Open Book Publishers. DOI: https://doi.org/10.11647/OBP.0308 (CC BY-NC 4.0; cited for metrical rules only)
 - **Sievers, Eduard (1893).** *Altgermanische Metrik*. Halle: Max Niemeyer. Public domain via Internet Archive: https://archive.org/details/altgermanischeme00sievuoft
+
+The Old English pool holds words from quoted *Beowulf* lines, where many words share a stave, and a pronoun or preposition may be promoted. So a single Old English long line that fits says little on its own.

@@ -1,0 +1,131 @@
+# Old English prosody rules for normalised spelling (macrons, with or without dotted c and g).
+# Source: Jakob Schipper, A History of English Versification (Oxford: Clarendon Press, 1910).
+# The rules are explained in docs/verse.md.
+
+format_version = 1
+language = "ang"
+
+vowels = ["a", "æ", "e", "i", "o", "u", "y", "œ"]
+long_vowels = ["ā", "ǣ", "ē", "ī", "ō", "ū", "ȳ", "œ̄"]
+diphthongs = ["ea", "eo", "ie", "io", "ēa", "ēo", "īe", "īo"]
+short_diphthongs = ["ea", "eo", "ie", "io"]
+self_alliterating_clusters = ["sp", "st", "sc"]
+verb_prefixes = ["ge", "ā", "for", "geond", "oþ", "æt", "an", "bi", "bī", "be", "of", "ofer", "on", "tō", "under", "þurh", "wiþ", "wiþer", "ymb"]
+other_prefixes = ["ge", "ā", "for", "geond", "oþ"]
+min_remainder_len = 3
+norse_lost_initial = []
+yielding_verb_source = "Schipper 1910, §35, pp. 50-54"
+
+[normalise]
+"ċ" = "c"
+"ġ" = "g"
+"ð" = "þ"
+"ƿ" = "w"
+"ᵹ" = "g"
+
+[length_strip]
+"ā" = "a"
+"ǣ" = "æ"
+"ē" = "e"
+"ī" = "i"
+"ō" = "o"
+"ū" = "u"
+"ȳ" = "y"
+"œ̄" = "œ"
+
+[cluster_staves]
+"hw" = "h"
+"hl" = "h"
+"hr" = "h"
+"hn" = "h"
+"cw" = "c"
+
+[[verse_prefixes]]
+prefix = "ge"
+source = "Schipper 1910, §18, pp. 24-28"
+
+[[verse_prefixes]]
+prefix = "æt"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["ætsomne"]
+
+[[verse_prefixes]]
+prefix = "ā"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["āweg"]
+
+[[verse_prefixes]]
+prefix = "be"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["beæftan", "beforan", "begeondan", "behindan", "beinnan", "beneoþan"]
+
+[[verse_prefixes]]
+prefix = "of"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["ofdūne"]
+
+[[verse_prefixes]]
+prefix = "on"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["onmiddum", "onufan", "onuppan", "onweg"]
+
+[[verse_prefixes]]
+prefix = "tō"
+source = "Schipper 1910, §18, pp. 24-28; §35, pp. 50-54"
+words = ["tōforan", "tōmiddes"]
+
+[[verse_prefixes]]
+prefix = "þǣr"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["þǣrinne", "þǣron"]
+
+[[verse_prefixes]]
+prefix = "under"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["underneoþan"]
+
+[[verse_prefixes]]
+prefix = "wiþ"
+source = "Schipper 1910, §18, pp. 24-28"
+words = ["wiþinnan", "wiþūtan"]
+
+[[unstressed_word_groups]]
+group = "pronouns"
+source = "Schipper 1910, §35, pp. 50-54"
+words = [
+  "ic", "mē", "me", "mec", "mīn", "wē", "we", "ūs", "ūsic", "ūre", "wit", "unc", "uncer",
+  "þū", "þē", "þec", "þīn", "gē", "ēow", "ēowic", "ēower", "git", "inc", "incer",
+  "hē", "he", "hine", "hyne", "his", "him", "hēo", "hīo", "hī", "hīe", "hiera", "hira", "hyra", "heora", "hire", "hyre", "hit", "sīn",
+  "se", "sē", "sēo", "sīo", "þæt", "þæs", "þǣm", "þām", "þone", "þǣre", "þāra", "þȳ", "þon",
+  "þes", "þēos", "þis", "þisses", "þissum", "þisne", "þās", "þisse", "þissa",
+  "hwā", "hwæt", "hwæs", "hwǣm", "hwām", "hwone", "hwȳ",
+]
+
+[[unstressed_word_groups]]
+group = "pronominal_adjectives"
+source = "Schipper 1910, §35, pp. 50-54"
+words = ["eall", "ealle", "ealra", "eallum", "ealne", "fela", "manig", "manige", "monig", "monige"]
+
+[[unstressed_word_groups]]
+group = "adverbs_of_degree"
+source = "Schipper 1910, §35, pp. 50-54"
+words = ["ful", "micle", "swīþe"]
+
+[[unstressed_word_groups]]
+group = "prepositions"
+source = "Schipper 1910, §35, pp. 50-54"
+words = ["æfter", "æt", "be", "bī", "for", "fore", "fram", "from", "geond", "in", "mid", "of", "ofer", "on", "oþ", "tō", "þurh", "under", "wiþ", "ymb", "ymbe"]
+
+[[unstressed_word_groups]]
+group = "conjunctions_and_particles"
+source = "Schipper 1910, §35, pp. 50-54"
+words = ["ac", "and", "ond", "gif", "hū", "hwǣr", "hwæþer", "hwæþre", "ne", "nē", "nefne", "nemne", "nū", "oþþæt", "oþþe", "siþþan", "syþþan", "swā", "þā", "þǣr", "þe", "þēah", "þenden", "þonne", "ǣr"]
+
+[[unstressed_word_groups]]
+group = "auxiliaries"
+source = "Schipper 1910, §35, pp. 50-54"
+words = [
+  "eom", "eart", "is", "sind", "sindon", "synt", "syndon", "sīe", "sȳ", "wæs", "wǣre", "wǣron", "biþ", "bēoþ", "nis", "næs",
+  "hæfde", "hæfdon", "hæbbe", "hafaþ", "hæfþ",
+  "mæg", "magon", "meahte", "mihte", "mōt", "mōste", "sceal", "sculon", "scolde", "sceolde", "wile", "wille", "wolde", "woldon",
+]

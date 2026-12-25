@@ -53,6 +53,19 @@ pub struct MergedWordRule {
     pub source: String,
 }
 
+/// Prefix that is always unstressed, so verse checking takes the stave from the syllable after it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersePrefixRule {
+    /// Prefix after normalisation (for example `"ge"`).
+    pub prefix: String,
+    /// Scholarly source citation.
+    pub source: String,
+    /// Normalised words with this prefix. Empty when the rule holds for every word.
+    #[serde(default)]
+    pub words: Vec<String>,
+}
+
 /// Per-language prosody rule definitions (`data/<lang>.toml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,6 +115,15 @@ pub struct LanguageRulesFile {
     /// Enclitic word-merging rules (for example `sá er -> sás`).
     #[serde(default)]
     pub merged_words: Vec<MergedWordRule>,
+    /// Members of `diphthongs` that count as short in syllable weight (for example Old English `ea`).
+    #[serde(default)]
+    pub short_diphthongs: Vec<String>,
+    /// Always unstressed prefixes that verse checking skips without a dictionary.
+    #[serde(default)]
+    pub verse_prefixes: Vec<VersePrefixRule>,
+    /// Source for letting a finite verb stand before the head stave. Empty when not allowed.
+    #[serde(default)]
+    pub yielding_verb_source: String,
 }
 
 /// Historical period classification of a metre.
@@ -260,7 +282,7 @@ pub struct MetreRulesFile {
     pub sources: Vec<String>,
 }
 
-/// Serialized payload stored inside a `WURDAPP\0` binary rule pack (format 2.0).
+/// Serialized payload stored inside a `WURDAPP\0` binary rule pack (format 3.0).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RulePackPayload {
     /// Loaded per-language rule sets sorted by language code.

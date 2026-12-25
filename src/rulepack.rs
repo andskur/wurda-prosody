@@ -5,7 +5,7 @@
 //! All multi-byte header integers use little-endian byte order:
 //!
 //! - `0..8`: magic bytes (`b"WURDAPP\0"`)
-//! - `8..10`: `format_major` (`u16` LE, currently `2`)
+//! - `8..10`: `format_major` (`u16` LE, currently `3`)
 //! - `10..12`: `format_minor` (`u16` LE, currently `0`)
 //! - `12..14`: `content_version_len` (`u16` LE, `1..=64`)
 //! - `14..(14 + len)`: `content_version` (UTF-8 date-plus-counter, e.g. `2026.12.3`)
@@ -25,7 +25,7 @@ use crate::model::{DATA_FORMAT_VERSION, LanguageRulesFile, MetreRulesFile, RuleP
 pub const RULE_PACK_MAGIC: &[u8; 8] = b"WURDAPP\0";
 
 /// Current supported binary rule pack major version.
-pub const RULE_PACK_FORMAT_MAJOR: u16 = 2;
+pub const RULE_PACK_FORMAT_MAJOR: u16 = 3;
 
 /// Current supported binary rule pack minor version.
 pub const RULE_PACK_FORMAT_MINOR: u16 = 0;
@@ -288,11 +288,46 @@ pub(crate) fn validate_language(lang: &LanguageRulesFile) -> Result<(), (String,
     for (idx, d) in lang.diphthongs.iter().enumerate() {
         if !d.chars().all(|c| {
             let mut buf = [0u8; 4];
-            vowel_set.contains(c.encode_utf8(&mut buf))
+            let letter: &str = c.encode_utf8(&mut buf);
+            vowel_set.contains(letter) || lang.long_vowels.iter().any(|v| v == letter)
         }) {
             return Err((
                 format!("diphthongs[{idx}]"),
                 format!("diphthong '{d}' must contain only declared vowels"),
+            ));
+        }
+    }
+    validate_unique_strings("short_diphthongs", &lang.short_diphthongs, 2, true)?;
+    for (idx, d) in lang.short_diphthongs.iter().enumerate() {
+        if !lang.diphthongs.contains(d) {
+            return Err((
+                format!("short_diphthongs[{idx}]"),
+                format!("short diphthong '{d}' must also be listed in diphthongs"),
+            ));
+        }
+    }
+    let prefixes: Vec<String> = lang
+        .verse_prefixes
+        .iter()
+        .map(|rule| rule.prefix.clone())
+        .collect();
+    validate_unique_strings("verse_prefixes", &prefixes, 1, true)?;
+    for (idx, rule) in lang.verse_prefixes.iter().enumerate() {
+        let field = format!("verse_prefixes[{idx}].words");
+        validate_unique_strings(&field, &rule.words, 1, true)?;
+        if let Some(word) = rule.words.iter().find(|w| {
+            w.strip_prefix(rule.prefix.as_str())
+                .is_none_or(str::is_empty)
+        }) {
+            return Err((
+                field,
+                format!("'{word}' must begin with the prefix '{}'", rule.prefix),
+            ));
+        }
+        if rule.source.trim().is_empty() {
+            return Err((
+                format!("verse_prefixes[{idx}].source"),
+                "source citation must not be empty".to_owned(),
             ));
         }
     }

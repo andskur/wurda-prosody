@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Old English (`ang`) prosody rules (`data/ang.toml`), from Jakob Schipper, *A History of English Versification* (1910). `stave`, `rime`, `alliterates`, `rhymes` and `check_verse` accept `"ang"`, and `germanic_long_line` is a form of the period for Old English.
+- `VerseWord::unstressed_prefix`, so that a caller with a dictionary can say that the stave falls after a prefix (Old English `for-bærnan`).
+- Language rules can list short diphthongs (`short_diphthongs`), prefixes that verse checking always skips (`verse_prefixes`), and a source for a finite verb that stands before the head stave (`yielding_verb_source`).
+
+### Changed
+
+- The `WURDAPP\0` rule pack format is 3.0. Packs with an older major version are rejected.
+- The rule pack content version is `2026.12.6`.
+- The note on Norse metres says "modern use of a Norse metre" for languages other than Proto-Germanic.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

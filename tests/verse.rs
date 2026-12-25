@@ -109,12 +109,14 @@ fn gem_pro_golden_long_line_cases_without_rundata_pack() {
                         pos: Some(WordPos::Verb),
                         stress: None,
                         entry_id: None,
+                        unstressed_prefix: None,
                     },
                     VerseWord {
                         text: "runoz".to_owned(),
                         pos: Some(WordPos::Noun),
                         stress: None,
                         entry_id: None,
+                        unstressed_prefix: None,
                     },
                 ],
                 vec![
@@ -123,12 +125,14 @@ fn gem_pro_golden_long_line_cases_without_rundata_pack() {
                         pos: Some(WordPos::Preposition),
                         stress: None,
                         entry_id: None,
+                        unstressed_prefix: None,
                     },
                     VerseWord {
                         text: "walhakurne".to_owned(),
                         pos: Some(WordPos::Noun),
                         stress: None,
                         entry_id: None,
+                        unstressed_prefix: None,
                     },
                 ],
             ],
@@ -434,6 +438,7 @@ fn eggja_side_c_fits_long_line_and_whole_c_does_not_fit() {
         pos: Some(WordPos::Particle),
         stress: None,
         entry_id: None,
+        unstressed_prefix: None,
     };
     let c1 = prosody
         .check_verse(&VerseInput {
