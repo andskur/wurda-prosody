@@ -554,14 +554,13 @@ fn old_english_long_line_chance_rates() {
             })
             .count()
     };
-    println!(
-        "germanic_long_line (ang) given 2+2: {}/100",
-        rate(&[2, 2], true)
-    );
-    println!(
-        "germanic_long_line (ang) given 3+3: {}/100",
-        rate(&[3, 3], true)
-    );
+    // Two alliterating words are enough for a line whose break is given, so many random lines fit.
+    // The bounds hold the measured rates (35 and 42) and catch rules that become looser.
+    for (shape, bound) in [([2, 2], 45), ([3, 3], 52)] {
+        let fits = rate(&shape, true);
+        println!("germanic_long_line (ang) given {shape:?}: {fits}/100");
+        assert!(fits <= bound, "given {shape:?}: {fits} of 100 fit");
+    }
     let chosen: usize = [4usize, 6, 8, 12]
         .iter()
         .map(|&len| rate(&[len], false))

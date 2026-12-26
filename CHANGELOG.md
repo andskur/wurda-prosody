@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Breaking: `VerseWord` has the new public field `unstressed_prefix`, and `LanguageRulesFile` has `short_diphthongs`, `verse_prefixes` and `yielding_verb_source`. Code that builds them field by field must set the new fields. `VerseWord::plain` and data files stay the same.
 - The `WURDAPP\0` rule pack format is 3.0. Packs with an older major version are rejected.
 - The rule pack content version is `2026.12.6`.
 - The note on Norse metres says "modern use of a Norse metre" for languages other than Proto-Germanic.
