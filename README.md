@@ -4,7 +4,7 @@ Pure-Rust prosody (alliteration and internal rhyme) engine for the [Wurda](https
 
 ## Status and Licence
 
-Status: `0.3.0`, not released yet; the last published version is `0.2.0`. Implements Proto-Germanic, Old Norse, and Old English prosody matching and the six-metre verse checker.
+Status: `0.3.0` published on crates.io and GitHub Releases. Implements Proto-Germanic, Old Norse, and Old English prosody matching and the six-metre verse checker.
 
 Licensed under the Mozilla Public License, version 2.0 (see [LICENSE](LICENSE)).
 
