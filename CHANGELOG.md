@@ -5,7 +5,20 @@ All notable changes to `wurda-prosody` are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- Old English (`ang`) prosody rules (`data/ang.toml`), from Jakob Schipper, *A History of English Versification* (1910). `stave`, `rime`, `alliterates`, `rhymes` and `check_verse` accept `"ang"`, and `germanic_long_line` is a form of the period for Old English.
+- `VerseWord::unstressed_prefix`, so that a caller with a dictionary can say that the stave falls after a prefix (Old English `for-bærnan`).
+- Language rules can list short diphthongs (`short_diphthongs`), prefixes that verse checking always skips (`verse_prefixes`), and a source for a finite verb that stands before the head stave (`yielding_verb_source`).
+
+### Changed
+
+- Breaking: `VerseWord` has the new public field `unstressed_prefix`, and `LanguageRulesFile` has `short_diphthongs`, `verse_prefixes` and `yielding_verb_source`. Code that builds them field by field must set the new fields. `VerseWord::plain` and data files stay the same.
+- The `WURDAPP\0` rule pack format is 3.0. Packs with an older major version are rejected.
+- The rule pack content version is `2026.12.6`.
+- The note on Norse metres says "modern use of a Norse metre" for languages other than Proto-Germanic.
 
 ## [0.2.0] - 2026-12-23
 

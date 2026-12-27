@@ -497,3 +497,73 @@ fn chance_control_rates_and_positive_regressions() {
         "chance test took too long: {elapsed:?}"
     );
 }
+
+/// Words from the Beowulf lines that Schipper (1910, §§33-35, pp. 46-54) quotes.
+const ANG_POOL: &[&str] = &[
+    "hwæt",
+    "wē",
+    "Gārdena",
+    "in",
+    "gēardagum",
+    "lange",
+    "hwīle",
+    "him",
+    "wæs",
+    "līffrēa",
+    "Scyldes",
+    "eaferan",
+    "Scedelandum",
+    "þā",
+    "Scyld",
+    "gewāt",
+    "tō",
+    "hī",
+    "hyne",
+    "brimes",
+    "faroðe",
+    "īsig",
+    "ond",
+    "ūtfūs",
+    "æðelinges",
+    "fær",
+    "on",
+    "flōdes",
+    "ǣht",
+    "feor",
+    "gewītan",
+    "burgum",
+    "Bēowulf",
+    "Scyldinga",
+    "gebād",
+    "wintra",
+    "worn",
+    "ǣr",
+    "onweg",
+    "hwurfe",
+];
+
+#[test]
+fn old_english_long_line_chance_rates() {
+    let prosody = Prosody::builtin();
+    let mut rng = Rng(SEED);
+    let mut rate = |shape: &[usize], given: bool| {
+        (0..100)
+            .filter(|_| {
+                let lines = random_lines(&mut rng, ANG_POOL, shape);
+                check_verdict(prosody, "ang", "germanic_long_line", lines, given) == Verdict::Fits
+            })
+            .count()
+    };
+    // Two alliterating words are enough for a line whose break is given, so many random lines fit.
+    // The bounds hold the measured rates (35 and 42) and catch rules that become looser.
+    for (shape, bound) in [([2, 2], 45), ([3, 3], 52)] {
+        let fits = rate(&shape, true);
+        println!("germanic_long_line (ang) given {shape:?}: {fits}/100");
+        assert!(fits <= bound, "given {shape:?}: {fits} of 100 fit");
+    }
+    let chosen: usize = [4usize, 6, 8, 12]
+        .iter()
+        .map(|&len| rate(&[len], false))
+        .sum();
+    assert_eq!(chosen, 0, "chosen breaks must never return fits");
+}

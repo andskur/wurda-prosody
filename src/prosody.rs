@@ -21,6 +21,10 @@ pub(crate) struct CompiledLanguageRules {
     pub(crate) vowels: BTreeSet<String>,
     pub(crate) long_vowels: BTreeSet<String>,
     pub(crate) diphthongs_desc: Vec<String>,
+    pub(crate) short_diphthongs: BTreeSet<String>,
+    pub(crate) verse_prefixes_desc: Vec<String>,
+    pub(crate) verse_prefix_words: BTreeMap<String, String>,
+    pub(crate) yielding_verb_source: String,
     pub(crate) normalise_desc: Vec<(String, String)>,
     length_strip_desc: Vec<(String, String)>,
     pub(crate) self_alliterating_desc: Vec<String>,
@@ -42,6 +46,19 @@ impl CompiledLanguageRules {
         let vowels = file.vowels.into_iter().collect();
         let long_vowels = file.long_vowels.into_iter().collect();
         let diphthongs_desc = sort_strings_desc(file.diphthongs);
+        let short_diphthongs = file.short_diphthongs.into_iter().collect();
+        let mut verse_prefixes_desc = Vec::new();
+        let mut verse_prefix_words = BTreeMap::new();
+        for rule in file.verse_prefixes {
+            if rule.words.is_empty() {
+                verse_prefixes_desc.push(rule.prefix);
+            } else {
+                for word in rule.words {
+                    verse_prefix_words.insert(word, rule.prefix.clone());
+                }
+            }
+        }
+        let verse_prefixes_desc = sort_strings_desc(verse_prefixes_desc);
         let normalise_desc = sort_pairs_desc(file.normalise);
         let length_strip_desc = sort_pairs_desc(file.length_strip);
         let self_alliterating_desc = sort_strings_desc(file.self_alliterating_clusters);
@@ -78,6 +95,10 @@ impl CompiledLanguageRules {
             vowels,
             long_vowels,
             diphthongs_desc,
+            short_diphthongs,
+            verse_prefixes_desc,
+            verse_prefix_words,
+            yielding_verb_source: file.yielding_verb_source,
             normalise_desc,
             length_strip_desc,
             self_alliterating_desc,

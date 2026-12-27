@@ -17,7 +17,7 @@ pub use model::{
     CadenceRule, DATA_FORMAT_VERSION, LanguageRulesFile, LineRhymeRule, LineRole, MergedWordRule,
     MetreLineRule, MetrePeriod, MetreRulesFile, MissingRhymeSeverity, PackMetadataFile,
     ProsodyOptions, RhymeEquivalenceGroup, RhymeKind, Rime, RulePackPayload, Stave, Stressed,
-    UnstressedWordGroup,
+    UnstressedWordGroup, VersePrefixRule,
 };
 pub use prosody::{BUILTIN_RULE_PACK, Prosody};
 pub use rulepack::{
